@@ -22,6 +22,7 @@ class VideoDependencyContractTests(unittest.TestCase):
     def test_real_faster_whisper_supports_the_offline_contract(self) -> None:
         try:
             import faster_whisper
+            from faster_whisper.tokenizer import _LANGUAGE_CODES
             from faster_whisper.utils import download_model
         except ModuleNotFoundError:
             self.skipTest("requirements-video.txt is installed by CI")
@@ -31,6 +32,14 @@ class VideoDependencyContractTests(unittest.TestCase):
             "local_files_only"
         ]
         self.assertIs(parameter.default, False)
+        self.assertEqual(
+            tuple(inspect.signature(faster_whisper.decode_audio).parameters)[:2],
+            ("input_file", "sampling_rate"),
+        )
+        self.assertEqual(len(_LANGUAGE_CODES), 100)
+        self.assertIn("en", _LANGUAGE_CODES)
+        self.assertIn("zh", _LANGUAGE_CODES)
+        self.assertNotIn("auto", _LANGUAGE_CODES)
 
         with tempfile.TemporaryDirectory() as empty_cache:
             with self.assertRaises(Exception) as raised:

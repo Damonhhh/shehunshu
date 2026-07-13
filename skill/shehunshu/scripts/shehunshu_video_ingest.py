@@ -239,6 +239,15 @@ def transcribe(
         import ctranslate2
         import faster_whisper
 
+        if (
+            language != "auto"
+            and language not in faster_whisper.tokenizer._LANGUAGE_CODES
+        ):
+            raise ValueError(
+                f"Unsupported language '{language}'. Expected 'auto' or a "
+                "faster-whisper 1.2.1 language code."
+            )
+
         model_path = Path(model_name)
         if model_path.is_dir():
             resolved_model = str(model_path)
@@ -260,6 +269,8 @@ def transcribe(
                     ) from error
                 raise
 
+        decoded_audio = faster_whisper.decode_audio(str(source))
+
         requested_device, requested_compute_type = choose_device(
             ctranslate2.get_cuda_device_count()
         )
@@ -275,7 +286,7 @@ def transcribe(
                 local_files_only=True,
             )
             segment_iterator, attempt_info = whisper_model.transcribe(
-                str(source),
+                decoded_audio,
                 language=None if language == "auto" else language,
                 vad_filter=True,
                 word_timestamps=True,
@@ -289,7 +300,7 @@ def transcribe(
         if requested_device == "cuda":
             try:
                 raw_segments, info = run_device_attempt("cuda", "int8_float16")
-            except Exception as error:
+            except (RuntimeError, OSError) as error:
                 fallback_reason = f"{type(error).__name__}: {error}"
                 actual_device, compute_type = "cpu", "int8"
                 raw_segments, info = run_device_attempt(actual_device, compute_type)
