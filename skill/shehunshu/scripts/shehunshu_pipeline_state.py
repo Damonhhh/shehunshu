@@ -13,6 +13,20 @@ PIPELINE_TERMINALS = {
     "both_complete",
     "archive_complete",
 }
+PIPELINE_STATUSES = {
+    "initialized",
+    "ingesting",
+    "needs_source_review",
+    "analyzed",
+    "waiting_for_route_confirmation",
+    "extracting",
+    "waiting_for_candidate_confirmation",
+    "building",
+    "testing",
+    *PIPELINE_TERMINALS,
+    "failed_recoverable",
+    "failed_terminal",
+}
 COMMON_BRAIN_STATES = {
     "raw_input",
     "identified",
@@ -56,6 +70,8 @@ def transition(
     common_brain_state: str,
     next_action: str,
 ) -> dict[str, Any]:
+    if pipeline_status not in PIPELINE_STATUSES:
+        raise ValueError(f"invalid pipeline_status: {pipeline_status}")
     if common_brain_state not in COMMON_BRAIN_STATES:
         raise ValueError(f"unsupported common brain state: {common_brain_state}")
     updated = deepcopy(state)
@@ -101,6 +117,12 @@ def write_state(
     directory: Path,
     state: dict[str, Any],
 ) -> tuple[Path, Path]:
+    """Persist state snapshots with JSON committed first.
+
+    JSON is authoritative and is committed before Markdown. Each file is replaced
+    atomically, but the pair is not transactional. If Markdown replacement fails,
+    it can be rebuilt from JSON.
+    """
     json_path = directory / "PIPELINE_STATE.json"
     markdown_path = directory / "PIPELINE_STATE.md"
     json_text = json.dumps(state, ensure_ascii=False, indent=2) + "\n"
