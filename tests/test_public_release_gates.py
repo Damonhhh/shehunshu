@@ -154,6 +154,7 @@ class PrivacyScanTests(unittest.TestCase):
         secret_assignment = "api" + "_key = sk-example-secret-value"
         self.track("settings.txt", secret_assignment)
         self.track("private" + ".srt", "synthetic subtitle")
+        self.track("private" + ".mp4", "synthetic media placeholder")
         self.track("profile" + ".json", "{}")
 
         result = self.run_scan()
@@ -162,6 +163,7 @@ class PrivacyScanTests(unittest.TestCase):
         output = result.stdout + result.stderr
         self.assertIn("settings.txt:1", output)
         self.assertIn("private.srt", output)
+        self.assertIn("private.mp4", output)
         self.assertIn("profile.json", output)
 
 

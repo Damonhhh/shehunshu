@@ -24,7 +24,12 @@ $secretWords = @(
     ("sec" + "ret")
 ) -join "|"
 $secretPattern = "(?i)(" + $secretWords + ")\s*[:=]\s*[`"']?[A-Za-z0-9_./+\-=]{8,}"
-$privateArtifactExtensions = @(".srt", ".vtt", ".ass", ".ssa", ".png", ".jpg", ".jpeg", ".webp")
+$privateArtifactExtensions = @(
+    ".srt", ".vtt", ".ass", ".ssa",
+    ".png", ".jpg", ".jpeg", ".webp",
+    ".mp4", ".mov", ".mkv", ".avi", ".webm",
+    ".mp3", ".wav", ".m4a", ".flac"
+)
 
 $insideGit = $false
 try {
@@ -76,7 +81,7 @@ foreach ($file in $files) {
         $violations.Add("${displayName}: real profile file is not public-safe")
     }
     if ($privateArtifactExtensions -contains $extension) {
-        $violations.Add("${displayName}: private subtitle or screenshot artifact is not public-safe")
+        $violations.Add("${displayName}: private media artifact is not public-safe")
     }
 
     try {
