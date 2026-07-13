@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "source_id": "synthetic-two-minute-handoff",
+  "pipeline_status": "delivered",
+  "delivery_mode": "knowledge",
+  "knowledge_delivery": "delivered",
+  "skill_delivery": "not_requested",
+  "common_brain_state": "distilled",
+  "common_brain_invocation": "not_recorded",
+  "publication_check": "passed"
+}
