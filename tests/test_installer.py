@@ -1,11 +1,61 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
+
+
+PROFILE_PATH_FIELDS = {"temp_root", "codex_skills_root"}
+
+
+def windows_paths_equivalent(left: str, right: str) -> bool:
+    """Compare Windows paths by filesystem identity, including a missing suffix."""
+    normalized_left = os.path.normcase(os.path.abspath(os.path.normpath(left)))
+    normalized_right = os.path.normcase(os.path.abspath(os.path.normpath(right)))
+    if normalized_left == normalized_right:
+        return True
+
+    left_path = Path(left)
+    right_path = Path(right)
+    while True:
+        try:
+            if left_path.exists() and right_path.exists():
+                return os.path.samefile(left_path, right_path)
+        except OSError:
+            return False
+
+        if os.path.normcase(left_path.name) != os.path.normcase(right_path.name):
+            return False
+
+        left_parent = left_path.parent
+        right_parent = right_path.parent
+        if left_parent == left_path or right_parent == right_path:
+            return False
+        left_path = left_parent
+        right_path = right_parent
+
+
+def assert_profile_matches(
+    test_case: unittest.TestCase,
+    actual: dict[str, object],
+    expected: dict[str, object],
+) -> None:
+    test_case.assertEqual(set(actual), set(expected))
+    for key, expected_value in expected.items():
+        actual_value = actual[key]
+        test_case.assertIs(type(actual_value), type(expected_value), key)
+        if key in PROFILE_PATH_FIELDS:
+            test_case.assertTrue(
+                windows_paths_equivalent(str(actual_value), str(expected_value)),
+                f"{key}: {actual_value!r} is not the same path as {expected_value!r}",
+            )
+        else:
+            test_case.assertEqual(actual_value, expected_value, key)
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -23,6 +73,56 @@ class InstallerTests(unittest.TestCase):
 
     def tearDown(self) -> None:
         self.temporary.cleanup()
+
+    def test_windows_path_equivalence_uses_filesystem_identity(self) -> None:
+        short_form = str(Path("RUNNER~1") / "work")
+        long_form = str(Path("runneradmin") / "work")
+
+        with (
+            patch.object(Path, "exists", return_value=True),
+            patch.object(os.path, "samefile", return_value=True) as samefile,
+        ):
+            self.assertTrue(windows_paths_equivalent(short_form, long_form))
+
+        samefile.assert_called_once()
+
+    @unittest.skipUnless(os.name == "nt", "Windows 8.3 aliases are platform-specific")
+    def test_windows_path_equivalence_accepts_available_short_and_long_aliases(self) -> None:
+        import ctypes
+
+        long_buffer = ctypes.create_unicode_buffer(32768)
+        long_length = ctypes.windll.kernel32.GetLongPathNameW(  # type: ignore[attr-defined]
+            str(self.root), long_buffer, len(long_buffer)
+        )
+        if not long_length:
+            self.skipTest("GetLongPathNameW is unavailable for the temporary directory")
+
+        short_buffer = ctypes.create_unicode_buffer(32768)
+        length = ctypes.windll.kernel32.GetShortPathNameW(  # type: ignore[attr-defined]
+            long_buffer.value, short_buffer, len(short_buffer)
+        )
+        if not length:
+            self.skipTest("GetShortPathNameW is unavailable for the temporary directory")
+
+        long_root = Path(long_buffer.value)
+        short_root = Path(short_buffer.value)
+        if os.path.normcase(str(short_root)) == os.path.normcase(str(long_root)):
+            self.skipTest("8.3 short names are not enabled for the temporary directory")
+
+        self.assertTrue(windows_paths_equivalent(str(short_root), str(long_root)))
+        self.assertTrue(
+            windows_paths_equivalent(
+                str(short_root / "not-created"),
+                str(long_root / "not-created"),
+            )
+        )
+
+    def test_profile_match_keeps_non_path_fields_strict(self) -> None:
+        expected = {"temp_root": str(self.temp_root), "model": "small"}
+        actual = {"temp_root": str(self.temp_root), "model": "base"}
+
+        with self.assertRaises(AssertionError):
+            assert_profile_matches(self, actual, expected)
 
     def run_installer(
         self,
@@ -93,7 +193,8 @@ class InstallerTests(unittest.TestCase):
         profile_bytes = self.profile_path.read_bytes()
         self.assertFalse(profile_bytes.startswith(b"\xef\xbb\xbf"))
         profile = json.loads(profile_bytes.decode("utf-8"))
-        self.assertEqual(
+        assert_profile_matches(
+            self,
             profile,
             {
                 "temp_root": str(self.temp_root),
