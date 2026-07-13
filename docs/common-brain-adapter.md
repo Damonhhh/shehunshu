@@ -1,6 +1,6 @@
 # Common Brain adapter
 
-Common Brain 接入是可选能力。摄魂术不要求用户安装 Obsidian，也不要求公开仓库能访问任何个人知识库。
+Common Brain 接入是可选能力。摄魂术不要求用户安装 Obsidian，也不要求公开仓库能访问任何个人知识库。当前 v0.1 提供的是 adapter 契约和配置槽位，尚未内置真正执行 writer 与 validator 的运行时代码；用户向说明见 [Obsidian 接入状态](obsidian.md)。
 
 ## Profile 字段
 

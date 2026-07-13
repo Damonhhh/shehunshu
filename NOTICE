@@ -1,13 +1,10 @@
 Shehunshu
 Copyright (c) 2026 Damon
 
-This project draws methodological inspiration from kangarooking/cangjie-skill,
-which is distributed under the MIT License. The adapted scope is limited to
-whole-source reading before extraction, five extraction lenses, three-stage
-candidate verification, RIA++ construction, note relations, and trigger stress
-testing.
+The implementation, documentation, and public examples in this repository are
+independently written for Codex skills. Runtime dependencies remain subject to
+their own licenses and are not redistributed as part of this repository.
 
-No cangjie-skill promotional images, community or group materials, or
-Claude/Cursor-specific installation paths are copied into this repository.
-The implementation and documentation in this repository are independently
-written for Codex skills.
+External source material processed by the skill remains the responsibility of
+the operator. Do not publish private or unlicensed source material, transcripts,
+screenshots, credentials, or machine-specific profiles with a public release.

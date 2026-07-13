@@ -268,6 +268,43 @@ class PrivacyScanTests(unittest.TestCase):
         self.assertIn("private.mp4", output)
         self.assertIn("profile.json", output)
 
+    def test_readme_referenced_documentation_image_is_public_safe(self) -> None:
+        public_asset = "docs/assets/project-hero.png"
+        self.track_bytes(public_asset, b"\x89PNG\r\n\x1a\nsynthetic-public-asset")
+        self.track("README.md", f"![Project hero]({public_asset})\n")
+
+        result = self.run_scan()
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_unreferenced_or_out_of_scope_images_remain_private(self) -> None:
+        self.track_bytes(
+            "docs/assets/unreferenced.png",
+            b"\x89PNG\r\n\x1a\nsynthetic-unreferenced-asset",
+        )
+        self.track_bytes(
+            "screenshots/referenced.png",
+            b"\x89PNG\r\n\x1a\nsynthetic-private-screenshot",
+        )
+        self.track("README.md", "![Screenshot](screenshots/referenced.png)\n")
+
+        result = self.run_scan()
+
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        output = result.stdout + result.stderr
+        self.assertIn("docs/assets/unreferenced.png", output)
+        self.assertIn("screenshots/referenced.png", output)
+
+    def test_documentation_image_reference_must_match_the_exact_path(self) -> None:
+        public_asset = "docs/assets/project-hero.png"
+        self.track_bytes(public_asset, b"\x89PNG\r\n\x1a\nsynthetic-public-asset")
+        self.track("README.md", f"![Wrong target]({public_asset}.backup)\n")
+
+        result = self.run_scan()
+
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn(public_asset, result.stdout + result.stderr)
+
 
 class PublicValidatorTests(unittest.TestCase):
     def test_public_gate_defaults_to_its_own_repository_root(self) -> None:

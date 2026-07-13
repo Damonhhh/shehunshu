@@ -4,13 +4,31 @@ Shehunshu is a Codex skill for distilling long-form sources. It preserves source
 
 [中文](README.md)
 
+![A long filmstrip passes through a precise distillation machine and becomes traceable knowledge cards while the author drinks tea outside it](docs/assets/shehunshu-hero-v2.png)
+
+*Distill the source. Leave the author alone. No evidence receipt, no entry.*
+
+[Quick start](#quick-start) · [Obsidian integration](docs/obsidian.en.md) · [Project roadmap](ROADMAP.en.md)
+
+> **Obsidian status:** v0.1 defines a writer-only adapter contract and configuration slots, but does not yet ship a built-in connector. Core distillation works on its own; the official Obsidian writer is the top priority for v0.2.
+
+## What localization means
+
+Localization here is not a translated README or a set of Windows path changes. Shehunshu is rebuilt around the environment we actually use:
+
+- **Codex-native invocation.** Materials become knowledge by default; a new skill is generated, tested, and released only when explicitly requested.
+- **Windows-first local runtime.** Installation uses PowerShell and video ingestion uses local faster-whisper; available CUDA is preferred, with CPU fallback only for device errors.
+- **Chinese long-content traceability.** Raw transcripts remain immutable, while terminology edits, correction records, and source locators stay separately reviewable.
+- **A private-material boundary.** Videos, transcripts, and person profiles stay local; only derived material that passes the release gate may enter the public repository.
+- **Obsidian/Common Brain is an optional backflow target.** v0.1 defines adapter contracts and profile slots only; it does not write to an Obsidian vault. The official writer is planned for v0.2.
+
 ## What it does
 
 Most long-content tools stop at a summary. Shehunshu also keeps each important claim traceable to a page, paragraph, section, or timestamp, and it separates knowledge delivery from skill delivery. A later user can inspect the evidence instead of trusting an orphaned conclusion.
 
 This is not a personality-cloning or style-imitation tool. Requests to reproduce a person's voice, persona, or writing style belong in a dedicated style workflow.
 
-The project takes methodological inspiration from `kangarooking/cangjie-skill`: whole-source reading, five extraction lenses, three verification passes, RIA++ construction, note relations, and trigger stress tests. This implementation targets Codex and adds video evidence packets, two state layers, an optional Common Brain adapter, and public-repository privacy gates. See [NOTICE](NOTICE) for the exact scope.
+Shehunshu targets Codex with video evidence packets, four delivery routes, recoverable two-layer state, an optional knowledge-base adapter, and public-repository privacy gates.
 
 ## Install
 
@@ -71,7 +89,7 @@ A generic “distill this” request produces knowledge. It does not silently cr
 
 A complete run leaves a source packet, four-part Adler analysis, route output, test report, and pipeline state. Video ingestion adds a seven-file evidence set with media metadata, raw transcripts, a corrected transcript, terminology corrections, and QA. Corrected text never replaces the raw transcript.
 
-Common Brain support is optional. Without Obsidian, a writer, or a validator, Shehunshu still writes ordinary local artifacts. Read the [Common Brain adapter](docs/common-brain-adapter.md) for integration details and [architecture](docs/architecture.md) for state and evidence boundaries.
+Obsidian/Common Brain is a target integration, but v0.1 currently provides only the adapter contract and profile slots; it does not yet ship the writer that performs vault updates. Without Obsidian, a writer, or a validator, Shehunshu still writes ordinary local artifacts. Read the [Obsidian status](docs/obsidian.en.md) and the [roadmap](ROADMAP.en.md).
 
 ## Privacy
 
@@ -87,6 +105,6 @@ The generated-skill trigger gate consumes an offline evaluation record. Run ever
 
 ## Contributing
 
-Add a failing test before implementing a behavioral change. Public examples must be original or clearly licensed. A pull request should pass `validate_public_repo.ps1` and explain whether new routes, evidence fields, or state transitions change existing outputs.
+Add a failing test before implementing a behavioral change. Public examples must be original or clearly licensed. A pull request should pass `validate_public_repo.ps1` and explain whether new routes, evidence fields, or state transitions change existing outputs. See the [project roadmap](ROADMAP.en.md) for current priorities.
 
 License: [MIT](LICENSE).

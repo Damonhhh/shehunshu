@@ -45,7 +45,7 @@ description: 蒸馏长视频、文章、书籍或资料包，将其路由为可�
 
 `skill` route 执行 [skill-pack-ria-tv.md](references/skill-pack-ria-tv.md)：V1 跨上下文、V2 预测力、V3 独占性必须全过，再按 R / I / A1 / A2 / E / B 构造。以 [generated-skill.md](assets/templates/generated-skill.md) 为模板；frontmatter 只保留 `name` 和 `description`，来源、标签、关系与审计留在正文。
 
-记录方法来源时遵守 [provenance.md](references/provenance.md)。不复制第三方推广素材或面向其他客户端的路径。
+处理第三方材料时遵守 [provenance.md](references/provenance.md)。不复制未获许可的原文、媒体、推广素材或私人内容。
 
 ## Workflow: 试魂
 
@@ -74,7 +74,7 @@ description: 蒸馏长视频、文章、书籍或资料包，将其路由为可�
 - 抽取 schema：[extractors.md](references/extractors.md)
 - 视频摄取：[video-ingestion.md](references/video-ingestion.md)
 - 测试阈值：[testing.md](references/testing.md)
-- 来源归因：[provenance.md](references/provenance.md)
+- 第三方材料边界：[provenance.md](references/provenance.md)
 - 本地配置样例：[profile.example.json](profile.example.json)
 
 ## State boundary

@@ -36,6 +36,7 @@ $privateArtifactExtensions = @(
     ".mp4", ".mov", ".mkv", ".avi", ".webm",
     ".mp3", ".wav", ".m4a", ".flac"
 )
+$publicDocumentationImageExtensions = @(".png", ".jpg", ".jpeg", ".webp")
 
 $insideGit = $false
 try {
@@ -119,6 +120,38 @@ function Read-PublicScanText {
     return [System.Text.UTF8Encoding]::new($false, $true).GetString($bytes)
 }
 
+$publicReadmeText = @()
+if ($insideGit) {
+    foreach ($readmeName in @("README.md", "README.en.md")) {
+        $readmePath = Join-Path $root $readmeName
+        if (Test-Path -LiteralPath $readmePath -PathType Leaf) {
+            $publicReadmeText += Read-PublicScanText -Path $readmePath
+        }
+    }
+}
+
+function Test-PublicDocumentationImage {
+    param(
+        [string]$DisplayName,
+        [string]$Extension
+    )
+
+    if (-not ($publicDocumentationImageExtensions -contains $Extension)) {
+        return $false
+    }
+    $normalizedName = $DisplayName.Replace($backslash, $slash)
+    if (-not $normalizedName.StartsWith("docs/assets/", [System.StringComparison]::OrdinalIgnoreCase)) {
+        return $false
+    }
+    $markdownReferencePattern = "\(" + [regex]::Escape($normalizedName) + "\)"
+    foreach ($readmeText in $publicReadmeText) {
+        if ([regex]::IsMatch($readmeText, $markdownReferencePattern, [System.Text.RegularExpressions.RegexOptions]::IgnoreCase)) {
+            return $true
+        }
+    }
+    return $false
+}
+
 $violations = [System.Collections.Generic.List[string]]::new()
 foreach ($file in $files) {
     $fullPath = $file.FullName
@@ -130,7 +163,8 @@ foreach ($file in $files) {
     if ($fileName -ieq "profile.json") {
         $violations.Add("${displayName}: real profile file is not public-safe")
     }
-    if ($privateArtifactExtensions -contains $extension) {
+    $isPublicDocumentationImage = Test-PublicDocumentationImage -DisplayName $displayName -Extension $extension
+    if (($privateArtifactExtensions -contains $extension) -and -not $isPublicDocumentationImage) {
         $violations.Add("${displayName}: private media artifact is not public-safe")
     }
 
