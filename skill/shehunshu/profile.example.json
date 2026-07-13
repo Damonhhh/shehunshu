@@ -1,0 +1,14 @@
+{
+  "temp_root": "~/.cache/shehunshu",
+  "ffmpeg": "ffmpeg",
+  "ffprobe": "ffprobe",
+  "asr_python": "python",
+  "cuda_runtime": "",
+  "model": "small",
+  "compute_type_gpu": "int8_float16",
+  "compute_type_cpu": "int8",
+  "codex_skills_root": "~/.codex/skills",
+  "common_brain_root": "",
+  "asset_writer": "",
+  "common_brain_validator": ""
+}
