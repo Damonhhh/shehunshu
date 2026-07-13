@@ -5,6 +5,7 @@ import unittest
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -12,6 +13,13 @@ from unittest.mock import patch
 
 
 SCRIPTS_DIR = Path(__file__).resolve().parents[1] / "skill" / "shehunshu" / "scripts"
+VIDEO_INGEST_REFERENCE = (
+    Path(__file__).resolve().parents[1]
+    / "skill"
+    / "shehunshu"
+    / "references"
+    / "video-ingestion.md"
+)
 sys.path.insert(0, str(SCRIPTS_DIR))
 
 from shehunshu_video_ingest import (
@@ -28,6 +36,32 @@ from shehunshu_video_ingest import (
 
 
 class VideoIngestPureFunctionTests(unittest.TestCase):
+    def test_video_reference_uses_only_real_cli_parameters(self) -> None:
+        reference = VIDEO_INGEST_REFERENCE.read_text(encoding="utf-8")
+        documented_flags = set(re.findall(r"--[a-z-]+", reference))
+        help_result = subprocess.run(
+            ["python", "-X", "utf8", str(SCRIPTS_DIR / "shehunshu_video_ingest.py"), "--help"],
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            capture_output=True,
+            check=False,
+        )
+
+        self.assertEqual(help_result.returncode, 0, help_result.stdout + help_result.stderr)
+        self.assertTrue(
+            {
+                "--input",
+                "--output",
+                "--model",
+                "--ffprobe",
+                "--language",
+                "--cuda-runtime",
+            }.issubset(documented_flags)
+        )
+        for flag in documented_flags:
+            self.assertIn(flag, help_result.stdout, flag)
+
     def test_choose_device_prefers_cuda_with_mixed_precision(self) -> None:
         self.assertEqual(choose_device(1), ("cuda", "int8_float16"))
 
@@ -392,6 +426,102 @@ class VideoIngestPureFunctionTests(unittest.TestCase):
 
             transcribe_mock.assert_not_called()
 
+    def test_transcribe_uses_cached_models_unless_download_is_explicit(self) -> None:
+        initializations = []
+        info = types.SimpleNamespace(language="zh", language_probability=1.0)
+
+        class FakeWhisperModel:
+            def __init__(
+                self, model_name, device, compute_type, *, local_files_only
+            ):
+                initializations.append(local_files_only)
+
+            def transcribe(self, source, **kwargs):
+                return iter([]), info
+
+        fake_ctranslate2 = types.SimpleNamespace(
+            __version__="4.fake",
+            get_cuda_device_count=lambda: 0,
+        )
+        fake_faster_whisper = types.SimpleNamespace(
+            __version__="1.fake",
+            WhisperModel=FakeWhisperModel,
+        )
+        with patch.dict(
+            sys.modules,
+            {"ctranslate2": fake_ctranslate2, "faster_whisper": fake_faster_whisper},
+        ):
+            transcribe(Path("input.mp4"))
+            transcribe(Path("input.mp4"), allow_model_download=True)
+
+        self.assertEqual(initializations, [True, False])
+
+    def test_main_requires_an_explicit_flag_to_allow_model_downloads(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            source = root / "source.mp4"
+            source.write_bytes(b"source")
+            with (
+                patch("shehunshu_video_ingest.probe_duration", return_value=1.0),
+                patch(
+                    "shehunshu_video_ingest.transcribe",
+                    return_value=([], {"actual_device": "cpu"}),
+                ) as transcribe_mock,
+                patch(
+                    "shehunshu_video_ingest.write_artifacts",
+                    return_value={"passed": True},
+                ),
+            ):
+                default_exit = main(
+                    ["--input", str(source), "--output", str(root / "default")]
+                )
+                allowed_exit = main(
+                    [
+                        "--input",
+                        str(source),
+                        "--output",
+                        str(root / "allowed"),
+                        "--allow-model-download",
+                    ]
+                )
+
+        self.assertEqual((default_exit, allowed_exit), (0, 0))
+        self.assertEqual(
+            [call.kwargs["allow_model_download"] for call in transcribe_mock.call_args_list],
+            [False, True],
+        )
+
+    def test_transcribe_explains_how_to_prepare_an_uncached_model(self) -> None:
+        initializations = []
+
+        class LocalEntryNotFoundError(Exception):
+            pass
+
+        class FakeWhisperModel:
+            def __init__(self, *args, **kwargs):
+                initializations.append(kwargs["device"])
+                raise LocalEntryNotFoundError("no cached snapshot")
+
+        fake_ctranslate2 = types.SimpleNamespace(
+            __version__="4.fake",
+            get_cuda_device_count=lambda: 1,
+        )
+        fake_faster_whisper = types.SimpleNamespace(
+            __version__="1.fake",
+            WhisperModel=FakeWhisperModel,
+        )
+        with patch.dict(
+            sys.modules,
+            {"ctranslate2": fake_ctranslate2, "faster_whisper": fake_faster_whisper},
+        ):
+            with self.assertRaisesRegex(
+                RuntimeError,
+                r"not cached.*--allow-model-download.*local snapshot",
+            ):
+                transcribe(Path("input.mp4"), model_name="medium")
+
+        self.assertEqual(initializations, ["cuda"])
+
     def test_transcribe_retries_cpu_once_when_cuda_initialization_fails(self) -> None:
         model_initializations = []
         transcribe_calls = []
@@ -408,7 +538,9 @@ class VideoIngestPureFunctionTests(unittest.TestCase):
         info = types.SimpleNamespace(language="zh", language_probability=0.98)
 
         class FakeWhisperModel:
-            def __init__(self, model_name, device, compute_type):
+            def __init__(
+                self, model_name, device, compute_type, *, local_files_only
+            ):
                 model_initializations.append((model_name, device, compute_type))
                 if device == "cuda":
                     raise RuntimeError("CUDA initialization failed")
@@ -475,7 +607,9 @@ class VideoIngestPureFunctionTests(unittest.TestCase):
         info = types.SimpleNamespace(language="en", language_probability=0.9)
 
         class FakeWhisperModel:
-            def __init__(self, model_name, device, compute_type):
+            def __init__(
+                self, model_name, device, compute_type, *, local_files_only
+            ):
                 self.device = device
                 model_initializations.append((device, compute_type))
 
@@ -555,7 +689,9 @@ class VideoIngestPureFunctionTests(unittest.TestCase):
         info = types.SimpleNamespace(language="en", language_probability=1.0)
 
         class FakeWhisperModel:
-            def __init__(self, model_name, device, compute_type):
+            def __init__(
+                self, model_name, device, compute_type, *, local_files_only
+            ):
                 pass
 
             def transcribe(self, source, **kwargs):

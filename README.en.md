@@ -26,7 +26,7 @@ Python 3.10+ and PowerShell are required. Clone the repository and run:
   -Ffprobe "ffprobe" `
   -AsrPython "python" `
   -CudaRuntime "cuda-runtime" `
-  -Model "large-v3" `
+  -Model "small" `
   -CommonBrainRoot "disabled" `
   -AssetWriter "disabled" `
   -CommonBrainValidator "disabled"
@@ -34,7 +34,7 @@ Python 3.10+ and PowerShell are required. Clone the repository and run:
 
 The installer will not overwrite an existing target. After reviewing local changes, pass `-Force` to update; the previous directory is renamed to a sibling backup. Never commit the real profile.
 
-Text distillation does not need a GPU. Video ingestion tries CUDA with mixed int8/float16 compute first and falls back once to CPU int8. If you do not ingest video, the media and ASR settings can remain locally resolvable placeholders.
+Text distillation does not need a GPU. Video ingestion tries CUDA with mixed int8/float16 compute first and falls back once to CPU int8. If you do not ingest video, the media and ASR settings can remain locally resolvable placeholders. The default model is `small`, and ingestion only reads the local model cache unless you explicitly pass `--allow-model-download` for the first download. Remove that flag after preparation, or point `--model` at a local snapshot directory.
 
 ## Quick start
 

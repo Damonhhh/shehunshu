@@ -22,6 +22,10 @@ EVIDENCE_ARTIFACT_NAMES = (
 )
 
 
+class ModelNotCachedError(RuntimeError):
+    """Raised when offline ingestion needs a model that is not cached."""
+
+
 def _staging_path(output: Path) -> Path:
     return output.parent / f".{output.name}.shehunshu-staging.tmp"
 
@@ -218,6 +222,7 @@ def transcribe(
     model_name: str = "small",
     language: str = "auto",
     cuda_runtime: str = "",
+    allow_model_download: bool = False,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     old_path = os.environ.get("PATH")
     dll_directory = None
@@ -242,11 +247,24 @@ def transcribe(
             device: str,
             compute: str,
         ) -> tuple[list[dict[str, Any]], Any]:
-            whisper_model = faster_whisper.WhisperModel(
-                model_name,
-                device=device,
-                compute_type=compute,
-            )
+            try:
+                whisper_model = faster_whisper.WhisperModel(
+                    model_name,
+                    device=device,
+                    compute_type=compute,
+                    local_files_only=not allow_model_download,
+                )
+            except Exception as error:
+                if (
+                    not allow_model_download
+                    and type(error).__name__ == "LocalEntryNotFoundError"
+                ):
+                    raise ModelNotCachedError(
+                        f"Model '{model_name}' is not cached. Re-run once with "
+                        "--allow-model-download to download it, or pass --model "
+                        "<local snapshot directory>."
+                    ) from error
+                raise
             segment_iterator, attempt_info = whisper_model.transcribe(
                 str(source),
                 language=None if language == "auto" else language,
@@ -285,6 +303,8 @@ def transcribe(
                 serialized_segments, info = run_device_attempt(
                     "cuda", "int8_float16"
                 )
+            except ModelNotCachedError:
+                raise
             except Exception as error:
                 fallback_reason = f"{type(error).__name__}: {error}"
                 actual_device, compute_type = "cpu", "int8"
@@ -380,6 +400,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--ffprobe", default="ffprobe")
     parser.add_argument("--language", default="auto")
     parser.add_argument("--cuda-runtime", default="")
+    parser.add_argument("--allow-model-download", action="store_true")
     args = parser.parse_args(argv)
 
     source = Path(args.input)
@@ -394,6 +415,7 @@ def main(argv: list[str] | None = None) -> int:
         model_name=args.model,
         language=args.language,
         cuda_runtime=args.cuda_runtime,
+        allow_model_download=args.allow_model_download,
     )
     source_sha256_after = sha256_file(source)
     if source_sha256_after != source_sha256_before:

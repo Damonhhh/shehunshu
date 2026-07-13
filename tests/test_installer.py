@@ -25,7 +25,11 @@ class InstallerTests(unittest.TestCase):
         self.temporary.cleanup()
 
     def run_installer(
-        self, *, force: bool = False, profile_path: Path | None = None
+        self,
+        *,
+        force: bool = False,
+        profile_path: Path | None = None,
+        model: str | None = "model-test",
     ) -> subprocess.CompletedProcess[str]:
         selected_profile_path = profile_path or self.profile_path
         command = [
@@ -51,8 +55,6 @@ class InstallerTests(unittest.TestCase):
             "python-test",
             "-CudaRuntime",
             "cuda-test",
-            "-Model",
-            "model-test",
             "-CommonBrainRoot",
             "brain-test",
             "-AssetWriter",
@@ -60,6 +62,8 @@ class InstallerTests(unittest.TestCase):
             "-CommonBrainValidator",
             "validator-test",
         ]
+        if model is not None:
+            command.extend(["-Model", model])
         if force:
             command.append("-Force")
         return subprocess.run(
@@ -70,6 +74,16 @@ class InstallerTests(unittest.TestCase):
             capture_output=True,
             check=False,
         )
+
+    def test_default_model_is_small_and_readme_examples_match(self) -> None:
+        result = self.run_installer(model=None)
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        profile = json.loads(self.profile_path.read_text(encoding="utf-8"))
+        self.assertEqual(profile["model"], "small")
+        for readme_name in ("README.md", "README.en.md"):
+            readme = (REPO_ROOT / readme_name).read_text(encoding="utf-8")
+            self.assertIn('-Model "small"', readme, readme_name)
 
     def test_first_install_copies_skill_and_writes_utf8_profile(self) -> None:
         result = self.run_installer()

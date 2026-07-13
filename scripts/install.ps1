@@ -8,7 +8,7 @@ param(
     [Parameter(Mandatory = $true)][string]$Ffprobe,
     [Parameter(Mandatory = $true)][string]$AsrPython,
     [Parameter(Mandatory = $true)][string]$CudaRuntime,
-    [string]$Model = "large-v3",
+    [string]$Model = "small",
     [Parameter(Mandatory = $true)][string]$CommonBrainRoot,
     [Parameter(Mandatory = $true)][string]$AssetWriter,
     [Parameter(Mandatory = $true)][string]$CommonBrainValidator,

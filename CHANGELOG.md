@@ -16,7 +16,7 @@ Included:
 Known limits:
 
 - video ingestion depends on locally installed ffmpeg, ffprobe, Python, and a compatible transcription backend;
-- GPU execution depends on the operator's CUDA runtime and model setup;
+- GPU execution depends on the operator's CUDA runtime and model setup; the installer defaults to `small`, and an uncached model requires an explicit `--allow-model-download` instead of silently downloading several gigabytes on first use;
 - terminology correction still needs a human review;
 - Common Brain integration is optional and requires an external writer and validator;
 - generated-skill trigger evaluation records prompts and thresholds but does not replace judgment on ambiguous sibling skills.
