@@ -36,8 +36,14 @@ if ((Test-Path -LiteralPath $target) -and -not $Force) {
 [System.IO.Directory]::CreateDirectory($profileParent) | Out-Null
 $staging = Join-Path $targetParent (".shehunshu.staging." + [Guid]::NewGuid().ToString("N"))
 $profileStaging = Join-Path $profileParent (".profile.staging." + [Guid]::NewGuid().ToString("N") + ".json")
+$skillRollback = Join-Path $targetParent (".shehunshu.rollback." + [Guid]::NewGuid().ToString("N"))
+$profileRollback = Join-Path $profileParent (".profile.rollback." + [Guid]::NewGuid().ToString("N") + ".json")
 $backup = $null
-$targetMoved = $false
+$oldSkillMoved = $false
+$newSkillCommitted = $false
+$newProfileCommitted = $false
+$backupCreated = $false
+$transactionSucceeded = $false
 
 try {
     Copy-Item -LiteralPath $source -Destination $staging -Recurse
@@ -59,28 +65,93 @@ try {
     $json = $profile | ConvertTo-Json -Depth 4
     [System.IO.File]::WriteAllText($profileStaging, $json + [Environment]::NewLine, [System.Text.UTF8Encoding]::new($false))
 
-    if (Test-Path -LiteralPath $target) {
-        $backup = Join-Path $targetParent ("shehunshu.backup." + (Get-Date -Format "yyyyMMddHHmmssfff") + "." + [Guid]::NewGuid().ToString("N"))
-        Move-Item -LiteralPath $target -Destination $backup
-        $targetMoved = $true
+    if (-not (Test-Path -LiteralPath (Join-Path $staging "SKILL.md") -PathType Leaf)) {
+        throw "Staged skill is missing SKILL.md."
     }
-
-    try {
-        Move-Item -LiteralPath $staging -Destination $target
-    }
-    catch {
-        if ($targetMoved -and $backup -and -not (Test-Path -LiteralPath $target)) {
-            Move-Item -LiteralPath $backup -Destination $target
-            $targetMoved = $false
+    $stagedProfile = Get-Content -LiteralPath $profileStaging -Raw -Encoding UTF8 | ConvertFrom-Json
+    $requiredProfileKeys = @(
+        "temp_root", "ffmpeg", "ffprobe", "asr_python", "cuda_runtime", "model",
+        "compute_type_gpu", "compute_type_cpu", "codex_skills_root",
+        "common_brain_root", "asset_writer", "common_brain_validator"
+    )
+    foreach ($requiredProfileKey in $requiredProfileKeys) {
+        if ($null -eq $stagedProfile.PSObject.Properties[$requiredProfileKey]) {
+            throw "Staged profile is missing a required field."
         }
-        throw
     }
 
-    Move-Item -LiteralPath $profileStaging -Destination $profileTarget -Force
+    if (Test-Path -LiteralPath $target) {
+        Move-Item -LiteralPath $target -Destination $skillRollback
+        $oldSkillMoved = $true
+    }
+    Move-Item -LiteralPath $staging -Destination $target
+    $newSkillCommitted = $true
+
+    if (Test-Path -LiteralPath $profileTarget -PathType Leaf) {
+        [System.IO.File]::Replace($profileStaging, $profileTarget, $profileRollback)
+        $newProfileCommitted = $true
+    }
+    elseif (Test-Path -LiteralPath $profileTarget) {
+        throw "Profile target exists but is not a file."
+    }
+    else {
+        [System.IO.File]::Move($profileStaging, $profileTarget)
+        $newProfileCommitted = $true
+    }
+
+    if ($oldSkillMoved) {
+        $backup = Join-Path $targetParent ("shehunshu.backup." + (Get-Date -Format "yyyyMMddHHmmssfff") + "." + [Guid]::NewGuid().ToString("N"))
+        Move-Item -LiteralPath $skillRollback -Destination $backup
+        $oldSkillMoved = $false
+        $backupCreated = $true
+    }
+    if (Test-Path -LiteralPath $profileRollback -PathType Leaf) {
+        Remove-Item -LiteralPath $profileRollback -Force
+    }
+    $transactionSucceeded = $true
     Write-Output "Installed shehunshu skill and local profile."
 }
 catch {
-    Write-Error $_
+    $installError = $_
+    $rollbackErrors = [System.Collections.Generic.List[string]]::new()
+
+    if ($newProfileCommitted) {
+        try {
+            if (Test-Path -LiteralPath $profileTarget) {
+                Remove-Item -LiteralPath $profileTarget -Force
+            }
+            if (Test-Path -LiteralPath $profileRollback -PathType Leaf) {
+                Move-Item -LiteralPath $profileRollback -Destination $profileTarget
+            }
+        }
+        catch {
+            $rollbackErrors.Add("profile rollback failed: $($_.Exception.Message)")
+        }
+    }
+
+    if ($newSkillCommitted) {
+        try {
+            if (Test-Path -LiteralPath $target) {
+                Remove-Item -LiteralPath $target -Recurse -Force
+            }
+            if ($backupCreated -and $backup -and (Test-Path -LiteralPath $backup)) {
+                Move-Item -LiteralPath $backup -Destination $target
+                $backupCreated = $false
+            }
+            elseif ($oldSkillMoved -and (Test-Path -LiteralPath $skillRollback)) {
+                Move-Item -LiteralPath $skillRollback -Destination $target
+                $oldSkillMoved = $false
+            }
+        }
+        catch {
+            $rollbackErrors.Add("skill rollback failed: $($_.Exception.Message)")
+        }
+    }
+
+    Write-Error $installError
+    if ($rollbackErrors.Count -gt 0) {
+        $rollbackErrors | ForEach-Object { Write-Error $_ }
+    }
     exit 1
 }
 finally {
@@ -89,5 +160,13 @@ finally {
     }
     if (Test-Path -LiteralPath $profileStaging) {
         Remove-Item -LiteralPath $profileStaging -Force
+    }
+    if ($transactionSucceeded) {
+        if (Test-Path -LiteralPath $skillRollback) {
+            Remove-Item -LiteralPath $skillRollback -Recurse -Force
+        }
+        if (Test-Path -LiteralPath $profileRollback) {
+            Remove-Item -LiteralPath $profileRollback -Force
+        }
     }
 }

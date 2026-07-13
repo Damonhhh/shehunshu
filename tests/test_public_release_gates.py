@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import os
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -7,6 +9,7 @@ from pathlib import Path
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+POWERSHELL = shutil.which("powershell") or "powershell"
 PORTABLE_VALIDATOR = REPO_ROOT / "scripts" / "validate_skill.py"
 PRIVACY_SCAN = REPO_ROOT / "scripts" / "privacy_scan.ps1"
 PUBLIC_VALIDATOR = REPO_ROOT / "scripts" / "validate_public_repo.ps1"
@@ -58,7 +61,7 @@ class PrivacyScanTests(unittest.TestCase):
     def run_scan(self) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             [
-                "powershell",
+                POWERSHELL,
                 "-NoProfile",
                 "-ExecutionPolicy",
                 "Bypass",
@@ -88,7 +91,7 @@ class PrivacyScanTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_untracked_forbidden_content_is_ignored_when_git_exists(self) -> None:
-        private_path = "C:" + "\\Users\\Damon\\private.txt"
+        private_path = "Z:" + chr(92) + "Users" + chr(92) + "Example" + chr(92) + "private.txt"
         (self.repo / "untracked.txt").write_text(private_path, encoding="utf-8")
         self.track("README.md", "Tracked and public.\n")
 
@@ -97,42 +100,55 @@ class PrivacyScanTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_directory_without_git_scans_files_and_excludes_dot_git(self) -> None:
-        no_git_root = self.repo / "plain-directory"
-        no_git_root.mkdir()
-        (no_git_root / "README.md").write_text("Public and synthetic.\n", encoding="utf-8")
-        ignored_git = no_git_root / ".git"
-        ignored_git.mkdir()
-        private_path = "C:" + "\\Users\\Damon\\ignored.txt"
-        (ignored_git / "internal.txt").write_text(private_path, encoding="utf-8")
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            no_git_root = Path(temporary_directory)
+            (no_git_root / "README.md").write_text("Public and synthetic.\n", encoding="utf-8")
+            ignored_git = no_git_root / ".git"
+            ignored_git.mkdir()
+            private_path = "Z:" + chr(92) + "Users" + chr(92) + "Example" + chr(92) + "ignored.txt"
+            (ignored_git / "internal.txt").write_text(private_path, encoding="utf-8")
+            no_git_environment = os.environ.copy()
+            no_git_environment["PATH"] = ""
 
-        result = subprocess.run(
-            [
-                "powershell",
-                "-NoProfile",
-                "-ExecutionPolicy",
-                "Bypass",
-                "-File",
-                str(PRIVACY_SCAN),
-                "-RepoRoot",
-                str(no_git_root),
-            ],
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            capture_output=True,
-            check=False,
-        )
+            result = subprocess.run(
+                [
+                    POWERSHELL,
+                    "-NoProfile",
+                    "-ExecutionPolicy",
+                    "Bypass",
+                    "-File",
+                    str(PRIVACY_SCAN),
+                    "-RepoRoot",
+                    str(no_git_root),
+                ],
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                capture_output=True,
+                check=False,
+                env=no_git_environment,
+            )
 
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn("Get" + "RelativePath", PRIVACY_SCAN.read_text(encoding="utf-8"))
 
     def test_private_path_reports_file_and_line(self) -> None:
-        private_path = "C:" + "\\Users\\Damon\\private.txt"
+        private_path = "Z:" + chr(92) + "Users" + chr(92) + "Example" + chr(92) + "private.txt"
         self.track("notes.txt", "safe\n" + private_path + "\n")
 
         result = self.run_scan()
 
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("notes.txt:2", result.stdout + result.stderr)
+
+    def test_unix_user_home_reports_file_and_line(self) -> None:
+        private_path = "/" + "home/example/private.txt"
+        self.track("notes.txt", private_path + "\n")
+
+        result = self.run_scan()
+
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("notes.txt:1", result.stdout + result.stderr)
 
     def test_secret_assignment_and_private_artifact_names_fail(self) -> None:
         secret_assignment = "api" + "_key = sk-example-secret-value"
@@ -153,7 +169,7 @@ class PublicValidatorTests(unittest.TestCase):
     def test_portable_public_gate_runs_without_unit_test_recursion(self) -> None:
         result = subprocess.run(
             [
-                "powershell",
+                POWERSHELL,
                 "-NoProfile",
                 "-ExecutionPolicy",
                 "Bypass",

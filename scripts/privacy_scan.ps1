@@ -5,11 +5,14 @@ param(
 
 $ErrorActionPreference = "Stop"
 $root = [System.IO.Path]::GetFullPath($RepoRoot)
-$separator = [char]92
-$privateRoots = @(
-    ("C:" + $separator + "Users" + $separator + "Damon"),
-    ("D:" + $separator + "ai" + $separator + [string]([char]0x77E5) + [char]0x8BC6 + [char]0x5E93),
-    ("F:" + $separator)
+$backslash = [string][char]92
+$slashClass = "[" + [regex]::Escape($backslash) + "/]"
+$windowsAbsolutePattern = "(?i)(?<![A-Za-z0-9_])[A-Za-z]:" + $slashClass + "[^\s`"'<>|]+"
+$uncAbsolutePattern = "(?i)" + [regex]::Escape($backslash + $backslash) + "[^\s`"'<>|]+" + $slashClass + "[^\s`"'<>|]+"
+$slash = [string][char]47
+$unixHomePrefixes = @(
+    ($slash + "home" + $slash),
+    ($slash + "Users" + $slash)
 )
 $secretWords = @(
     ("api" + "[_-]?" + "key"),
@@ -32,29 +35,48 @@ catch {
 }
 
 if ($insideGit) {
-    $relativeFiles = @(& git -C $root ls-files)
+    $files = @(
+        & git -C $root ls-files | ForEach-Object {
+            [PSCustomObject]@{
+                FullName = Join-Path $root $_
+                DisplayName = $_
+            }
+        }
+    )
 }
 else {
-    $relativeFiles = @(
+    $gitMarkers = @(
+        ($backslash + ".git" + $backslash),
+        ($slash + ".git" + $slash)
+    )
+    $files = @(
         Get-ChildItem -LiteralPath $root -Recurse -File |
-            Where-Object { $_.FullName -notmatch "[\\/]\.git([\\/]|$)" } |
-            ForEach-Object { [System.IO.Path]::GetRelativePath($root, $_.FullName) }
+            Where-Object {
+                $_.FullName.IndexOf($gitMarkers[0], [System.StringComparison]::OrdinalIgnoreCase) -lt 0 -and
+                $_.FullName.IndexOf($gitMarkers[1], [System.StringComparison]::OrdinalIgnoreCase) -lt 0
+            } |
+            ForEach-Object {
+                [PSCustomObject]@{
+                    FullName = $_.FullName
+                    DisplayName = $_.FullName
+                }
+            }
     )
 }
 
 $violations = [System.Collections.Generic.List[string]]::new()
-foreach ($relativeFile in $relativeFiles) {
-    if ([string]::IsNullOrWhiteSpace($relativeFile)) { continue }
-    $fullPath = Join-Path $root $relativeFile
+foreach ($file in $files) {
+    $fullPath = $file.FullName
+    $displayName = $file.DisplayName
     if (-not (Test-Path -LiteralPath $fullPath -PathType Leaf)) { continue }
 
-    $fileName = [System.IO.Path]::GetFileName($relativeFile)
-    $extension = [System.IO.Path]::GetExtension($relativeFile).ToLowerInvariant()
+    $fileName = [System.IO.Path]::GetFileName($fullPath)
+    $extension = [System.IO.Path]::GetExtension($fullPath).ToLowerInvariant()
     if ($fileName -ieq "profile.json") {
-        $violations.Add("${relativeFile}: real profile file is not public-safe")
+        $violations.Add("${displayName}: real profile file is not public-safe")
     }
     if ($privateArtifactExtensions -contains $extension) {
-        $violations.Add("${relativeFile}: private subtitle or screenshot artifact is not public-safe")
+        $violations.Add("${displayName}: private subtitle or screenshot artifact is not public-safe")
     }
 
     try {
@@ -65,13 +87,16 @@ foreach ($relativeFile in $relativeFiles) {
     }
     for ($index = 0; $index -lt $lines.Count; $index++) {
         $line = $lines[$index]
-        foreach ($privateRoot in $privateRoots) {
-            if ($line.IndexOf($privateRoot, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) {
-                $violations.Add("${relativeFile}:$($index + 1): private absolute path")
+        if ($line -match $windowsAbsolutePattern -or $line -match $uncAbsolutePattern) {
+            $violations.Add("${displayName}:$($index + 1): private absolute path")
+        }
+        foreach ($unixHomePrefix in $unixHomePrefixes) {
+            if ($line.IndexOf($unixHomePrefix, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) {
+                $violations.Add("${displayName}:$($index + 1): private user home path")
             }
         }
         if ($line -match $secretPattern) {
-            $violations.Add("${relativeFile}:$($index + 1): possible credential assignment")
+            $violations.Add("${displayName}:$($index + 1): possible credential assignment")
         }
     }
 }
@@ -82,5 +107,5 @@ if ($violations.Count -gt 0) {
     exit 1
 }
 
-Write-Output "Privacy scan passed for $($relativeFiles.Count) file(s)."
+Write-Output "Privacy scan passed for $($files.Count) file(s)."
 exit 0
