@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "run_id": "",
+  "source_fingerprint": "",
+  "delivery_mode": "",
+  "pipeline_status": "initialized",
+  "common_brain_state": "raw_input",
+  "stages": {},
+  "user_gates": {},
+  "artifacts": [],
+  "errors": [],
+  "next_action": "ingest_source",
+  "updated_at": ""
+}
