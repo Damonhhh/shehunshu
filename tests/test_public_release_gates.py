@@ -96,6 +96,35 @@ class PrivacyScanTests(unittest.TestCase):
 
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_directory_without_git_scans_files_and_excludes_dot_git(self) -> None:
+        no_git_root = self.repo / "plain-directory"
+        no_git_root.mkdir()
+        (no_git_root / "README.md").write_text("Public and synthetic.\n", encoding="utf-8")
+        ignored_git = no_git_root / ".git"
+        ignored_git.mkdir()
+        private_path = "C:" + "\\Users\\Damon\\ignored.txt"
+        (ignored_git / "internal.txt").write_text(private_path, encoding="utf-8")
+
+        result = subprocess.run(
+            [
+                "powershell",
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                str(PRIVACY_SCAN),
+                "-RepoRoot",
+                str(no_git_root),
+            ],
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            capture_output=True,
+            check=False,
+        )
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_private_path_reports_file_and_line(self) -> None:
         private_path = "C:" + "\\Users\\Damon\\private.txt"
         self.track("notes.txt", "safe\n" + private_path + "\n")
