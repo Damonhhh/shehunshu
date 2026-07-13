@@ -10,7 +10,7 @@ python -X utf8 scripts/shehunshu_video_ingest.py --profile profile.json --source
 
 ## Seven artifacts
 
-一次成功摄取生成七项证据：`source.json`、`media-info.json`、`transcript.raw.json`、`transcript.raw.srt`、`transcript.corrected.md`、`term-corrections.md`、`qa-report.json`。`transcript.raw.*` 是不可变原始证据，术语校订只写入 corrected 文件和 correction log。
+一次成功摄取生成七项证据：`RUN_MANIFEST.json`、`asr_raw.jsonl`、`asr_raw.srt`、`SOURCE_TRANSCRIPT_RAW.md`、`SOURCE_TRANSCRIPT.md`、`ASR_QA.md`、`TERM_CORRECTIONS.md`。`asr_raw.*` 与 `SOURCE_TRANSCRIPT_RAW.md` 是不可变原始证据，术语校订只写入 `SOURCE_TRANSCRIPT.md` 和 `TERM_CORRECTIONS.md`。
 
 ## QA and review
 
