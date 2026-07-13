@@ -34,7 +34,13 @@
 
 安装器不会覆盖已有目标。需要更新时先检查现有本地修改，再显式添加 `-Force`；旧目录会保存在同级备份中。真实 profile 不应提交到 Git。
 
-如果不处理视频，ffmpeg、CUDA 和 ASR 参数可以先保留为本机可识别的占位命令；核心文本蒸馏不依赖 GPU。视频转录优先尝试 GPU，失败后回退一次 CPU `int8`。默认模型是 `small`，摄取脚本只读取本机缓存，不会静默联网。首次准备模型时显式传入 `--allow-model-download`，下载后移除；也可以让 `--model` 直接指向本地 snapshot 目录。
+如果不处理视频，ffmpeg、CUDA 和 ASR 参数可以先保留为本机可识别的占位命令；核心文本蒸馏不依赖 GPU。要处理视频，先安装经过测试的 ASR 后端：
+
+```powershell
+python -m pip install -r requirements-video.txt
+```
+
+这一步只安装 `faster-whisper` 及其运行依赖，不会下载转录模型。视频转录优先尝试 GPU，失败后回退一次 CPU `int8`。默认模型是 `small`，摄取脚本只读取本机缓存，不会静默联网。首次准备模型时显式传入 `--allow-model-download`，下载后移除；也可以让 `--model` 直接指向本地 snapshot 目录。
 
 ## 快速开始
 

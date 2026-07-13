@@ -239,19 +239,13 @@ def transcribe(
         import ctranslate2
         import faster_whisper
 
-        requested_device, requested_compute_type = choose_device(
-            ctranslate2.get_cuda_device_count()
-        )
-
-        def run_device_attempt(
-            device: str,
-            compute: str,
-        ) -> tuple[list[dict[str, Any]], Any]:
+        model_path = Path(model_name)
+        if model_path.is_dir():
+            resolved_model = str(model_path)
+        else:
             try:
-                whisper_model = faster_whisper.WhisperModel(
+                resolved_model = faster_whisper.utils.download_model(
                     model_name,
-                    device=device,
-                    compute_type=compute,
                     local_files_only=not allow_model_download,
                 )
             except Exception as error:
@@ -265,6 +259,21 @@ def transcribe(
                         "<local snapshot directory>."
                     ) from error
                 raise
+
+        requested_device, requested_compute_type = choose_device(
+            ctranslate2.get_cuda_device_count()
+        )
+
+        def run_device_attempt(
+            device: str,
+            compute: str,
+        ) -> tuple[list[Any], Any]:
+            whisper_model = faster_whisper.WhisperModel(
+                resolved_model,
+                device=device,
+                compute_type=compute,
+                local_files_only=True,
+            )
             segment_iterator, attempt_info = whisper_model.transcribe(
                 str(source),
                 language=None if language == "auto" else language,
@@ -272,49 +281,41 @@ def transcribe(
                 word_timestamps=True,
                 condition_on_previous_text=True,
             )
-            attempt_segments = []
-            for segment in segment_iterator:
-                attempt_segments.append(
-                    {
-                        "id": segment.id,
-                        "start": segment.start,
-                        "end": segment.end,
-                        "text": segment.text,
-                        "avg_logprob": segment.avg_logprob,
-                        "no_speech_prob": segment.no_speech_prob,
-                        "words": [
-                            {
-                                "start": word.start,
-                                "end": word.end,
-                                "word": word.word,
-                                "probability": word.probability,
-                            }
-                            for word in (segment.words or [])
-                        ],
-                    }
-                )
-            return attempt_segments, attempt_info
+            return list(segment_iterator), attempt_info
 
         actual_device = requested_device
         compute_type = requested_compute_type
         fallback_reason = None
         if requested_device == "cuda":
             try:
-                serialized_segments, info = run_device_attempt(
-                    "cuda", "int8_float16"
-                )
-            except ModelNotCachedError:
-                raise
+                raw_segments, info = run_device_attempt("cuda", "int8_float16")
             except Exception as error:
                 fallback_reason = f"{type(error).__name__}: {error}"
                 actual_device, compute_type = "cpu", "int8"
-                serialized_segments, info = run_device_attempt(
-                    actual_device, compute_type
-                )
+                raw_segments, info = run_device_attempt(actual_device, compute_type)
         else:
-            serialized_segments, info = run_device_attempt(
-                actual_device, compute_type
-            )
+            raw_segments, info = run_device_attempt(actual_device, compute_type)
+
+        serialized_segments = [
+            {
+                "id": segment.id,
+                "start": segment.start,
+                "end": segment.end,
+                "text": segment.text,
+                "avg_logprob": segment.avg_logprob,
+                "no_speech_prob": segment.no_speech_prob,
+                "words": [
+                    {
+                        "start": word.start,
+                        "end": word.end,
+                        "word": word.word,
+                        "probability": word.probability,
+                    }
+                    for word in (segment.words or [])
+                ],
+            }
+            for segment in raw_segments
+        ]
         metadata = {
             "requested_device": requested_device,
             "actual_device": actual_device,

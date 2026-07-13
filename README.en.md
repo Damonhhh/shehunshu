@@ -34,7 +34,13 @@ Python 3.10+ and PowerShell are required. Clone the repository and run:
 
 The installer will not overwrite an existing target. After reviewing local changes, pass `-Force` to update; the previous directory is renamed to a sibling backup. Never commit the real profile.
 
-Text distillation does not need a GPU. Video ingestion tries CUDA with mixed int8/float16 compute first and falls back once to CPU int8. If you do not ingest video, the media and ASR settings can remain locally resolvable placeholders. The default model is `small`, and ingestion only reads the local model cache unless you explicitly pass `--allow-model-download` for the first download. Remove that flag after preparation, or point `--model` at a local snapshot directory.
+Text distillation does not need a GPU. If you do not ingest video, the media and ASR settings can remain locally resolvable placeholders. For video ingestion, install the tested ASR backend first:
+
+```powershell
+python -m pip install -r requirements-video.txt
+```
+
+This installs `faster-whisper` and its runtime dependencies, but does not download a transcription model. Video ingestion tries CUDA with mixed int8/float16 compute first and falls back once to CPU int8. The default model is `small`, and ingestion only reads the local model cache unless you explicitly pass `--allow-model-download` for the first download. Remove that flag after preparation, or point `--model` at a local snapshot directory.
 
 ## Quick start
 

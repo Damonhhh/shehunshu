@@ -19,6 +19,9 @@ jobs:
         with:
           python-version: "3.12"
 
+      - name: Install video ASR contract
+        run: python -m pip install -r requirements-video.txt
+
       - name: Run portable release gates
         shell: powershell
         run: .\scripts\validate_public_repo.ps1

@@ -493,14 +493,19 @@ class VideoIngestPureFunctionTests(unittest.TestCase):
             transcribe_mock.assert_not_called()
 
     def test_transcribe_uses_cached_models_unless_download_is_explicit(self) -> None:
+        download_calls = []
         initializations = []
         info = types.SimpleNamespace(language="zh", language_probability=1.0)
+
+        def download_model(model_name, *, local_files_only):
+            download_calls.append((model_name, local_files_only))
+            return "resolved-snapshot"
 
         class FakeWhisperModel:
             def __init__(
                 self, model_name, device, compute_type, *, local_files_only
             ):
-                initializations.append(local_files_only)
+                initializations.append((model_name, local_files_only))
 
             def transcribe(self, source, **kwargs):
                 return iter([]), info
@@ -511,6 +516,7 @@ class VideoIngestPureFunctionTests(unittest.TestCase):
         )
         fake_faster_whisper = types.SimpleNamespace(
             __version__="1.fake",
+            utils=types.SimpleNamespace(download_model=download_model),
             WhisperModel=FakeWhisperModel,
         )
         with patch.dict(
@@ -520,7 +526,85 @@ class VideoIngestPureFunctionTests(unittest.TestCase):
             transcribe(Path("input.mp4"))
             transcribe(Path("input.mp4"), allow_model_download=True)
 
-        self.assertEqual(initializations, [True, False])
+        self.assertEqual(download_calls, [("small", True), ("small", False)])
+        self.assertEqual(
+            initializations,
+            [("resolved-snapshot", True), ("resolved-snapshot", True)],
+        )
+
+    def test_model_download_failure_does_not_enter_device_fallback(self) -> None:
+        download_calls = []
+        model_initializations = []
+        info = types.SimpleNamespace(language="zh", language_probability=1.0)
+
+        def fail_download(model_name, *, local_files_only):
+            download_calls.append((model_name, local_files_only))
+            raise ConnectionError("model registry unavailable")
+
+        class FakeWhisperModel:
+            def __init__(self, *args, **kwargs):
+                model_initializations.append(kwargs["device"])
+
+            def transcribe(self, source, **kwargs):
+                return iter([]), info
+
+        fake_ctranslate2 = types.SimpleNamespace(
+            __version__="4.fake",
+            get_cuda_device_count=lambda: 1,
+        )
+        fake_faster_whisper = types.SimpleNamespace(
+            __version__="1.fake",
+            utils=types.SimpleNamespace(download_model=fail_download),
+            WhisperModel=FakeWhisperModel,
+        )
+        with patch.dict(
+            sys.modules,
+            {"ctranslate2": fake_ctranslate2, "faster_whisper": fake_faster_whisper},
+        ):
+            with self.assertRaisesRegex(ConnectionError, "registry unavailable"):
+                transcribe(Path("input.mp4"), allow_model_download=True)
+
+        self.assertEqual(download_calls, [("small", False)])
+        self.assertEqual(model_initializations, [])
+
+    def test_local_model_directory_bypasses_model_resolution(self) -> None:
+        model_initializations = []
+        info = types.SimpleNamespace(language="zh", language_probability=1.0)
+
+        class FakeWhisperModel:
+            def __init__(
+                self, model_name, device, compute_type, *, local_files_only
+            ):
+                model_initializations.append(
+                    (model_name, device, compute_type, local_files_only)
+                )
+
+            def transcribe(self, source, **kwargs):
+                return iter([]), info
+
+        fake_ctranslate2 = types.SimpleNamespace(
+            __version__="4.fake",
+            get_cuda_device_count=lambda: 0,
+        )
+        fake_faster_whisper = types.SimpleNamespace(
+            __version__="1.fake",
+            utils=types.SimpleNamespace(
+                download_model=lambda *args, **kwargs: self.fail(
+                    "local model directories must not be resolved or downloaded"
+                )
+            ),
+            WhisperModel=FakeWhisperModel,
+        )
+        with tempfile.TemporaryDirectory() as model_dir, patch.dict(
+            sys.modules,
+            {"ctranslate2": fake_ctranslate2, "faster_whisper": fake_faster_whisper},
+        ):
+            transcribe(Path("input.mp4"), model_name=model_dir)
+
+        self.assertEqual(
+            model_initializations,
+            [(model_dir, "cpu", "int8", True)],
+        )
 
     def test_main_requires_an_explicit_flag_to_allow_model_downloads(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -566,7 +650,9 @@ class VideoIngestPureFunctionTests(unittest.TestCase):
         class FakeWhisperModel:
             def __init__(self, *args, **kwargs):
                 initializations.append(kwargs["device"])
-                raise LocalEntryNotFoundError("no cached snapshot")
+
+        def fail_download(model_name, *, local_files_only):
+            raise LocalEntryNotFoundError("no cached snapshot")
 
         fake_ctranslate2 = types.SimpleNamespace(
             __version__="4.fake",
@@ -574,6 +660,7 @@ class VideoIngestPureFunctionTests(unittest.TestCase):
         )
         fake_faster_whisper = types.SimpleNamespace(
             __version__="1.fake",
+            utils=types.SimpleNamespace(download_model=fail_download),
             WhisperModel=FakeWhisperModel,
         )
         with patch.dict(
@@ -586,7 +673,7 @@ class VideoIngestPureFunctionTests(unittest.TestCase):
             ):
                 transcribe(Path("input.mp4"), model_name="medium")
 
-        self.assertEqual(initializations, ["cuda"])
+        self.assertEqual(initializations, [])
 
     def test_transcribe_retries_cpu_once_when_cuda_initialization_fails(self) -> None:
         model_initializations = []
@@ -621,6 +708,9 @@ class VideoIngestPureFunctionTests(unittest.TestCase):
         )
         fake_faster_whisper = types.SimpleNamespace(
             __version__="1.fake",
+            utils=types.SimpleNamespace(
+                download_model=lambda model_name, **kwargs: model_name
+            ),
             WhisperModel=FakeWhisperModel,
         )
         with patch.dict(
@@ -695,6 +785,9 @@ class VideoIngestPureFunctionTests(unittest.TestCase):
         )
         fake_faster_whisper = types.SimpleNamespace(
             __version__="1.fake",
+            utils=types.SimpleNamespace(
+                download_model=lambda model_name, **kwargs: model_name
+            ),
             WhisperModel=FakeWhisperModel,
         )
         with patch.dict(
@@ -714,6 +807,45 @@ class VideoIngestPureFunctionTests(unittest.TestCase):
             metadata["fallback_reason"],
             "RuntimeError: CUDA failed during iteration",
         )
+
+    def test_transcribe_does_not_retry_cpu_for_segment_serialization_errors(self) -> None:
+        model_initializations = []
+        info = types.SimpleNamespace(language="zh", language_probability=1.0)
+        malformed_segment = types.SimpleNamespace(
+            start=0.0,
+            end=1.0,
+            text="missing id",
+            avg_logprob=-0.1,
+            no_speech_prob=0.0,
+            words=[],
+        )
+
+        class FakeWhisperModel:
+            def __init__(self, model_name, device, compute_type, **kwargs):
+                model_initializations.append(device)
+
+            def transcribe(self, source, **kwargs):
+                return iter([malformed_segment]), info
+
+        fake_ctranslate2 = types.SimpleNamespace(
+            __version__="4.fake",
+            get_cuda_device_count=lambda: 1,
+        )
+        fake_faster_whisper = types.SimpleNamespace(
+            __version__="1.fake",
+            utils=types.SimpleNamespace(
+                download_model=lambda model_name, **kwargs: model_name
+            ),
+            WhisperModel=FakeWhisperModel,
+        )
+        with patch.dict(
+            sys.modules,
+            {"ctranslate2": fake_ctranslate2, "faster_whisper": fake_faster_whisper},
+        ):
+            with self.assertRaises(AttributeError):
+                transcribe(Path("input.mp4"))
+
+        self.assertEqual(model_initializations, ["cuda"])
 
     def test_transcribe_rejects_a_missing_cuda_runtime_directory(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -769,6 +901,9 @@ class VideoIngestPureFunctionTests(unittest.TestCase):
         )
         fake_faster_whisper = types.SimpleNamespace(
             __version__="1.fake",
+            utils=types.SimpleNamespace(
+                download_model=lambda model_name, **kwargs: model_name
+            ),
             WhisperModel=FakeWhisperModel,
         )
         dll_handle = unittest.mock.Mock()
