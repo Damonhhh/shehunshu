@@ -62,6 +62,72 @@ class VideoIngestPureFunctionTests(unittest.TestCase):
         for flag in documented_flags:
             self.assertIn(flag, help_result.stdout, flag)
 
+    def test_video_reference_omits_empty_optional_cuda_runtime(self) -> None:
+        reference = VIDEO_INGEST_REFERENCE.read_text(encoding="utf-8")
+        code_match = re.search(r"```powershell\n(.*?)\n```", reference, re.DOTALL)
+        self.assertIsNotNone(code_match)
+        powershell_code = code_match.group(1)
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            scripts = root / "scripts"
+            scripts.mkdir()
+            capture_path = root / "captured-args.json"
+            (scripts / "shehunshu_video_ingest.py").write_text(
+                "import json, os, sys\n"
+                "from pathlib import Path\n"
+                "Path(os.environ['SHEHUNSHU_ARG_CAPTURE']).write_text(\n"
+                "    json.dumps(sys.argv[1:]), encoding='utf-8'\n"
+                ")\n",
+                encoding="utf-8",
+            )
+            environment = os.environ.copy()
+            environment["SHEHUNSHU_ARG_CAPTURE"] = str(capture_path)
+
+            observed = {}
+            for cuda_runtime in ("", "cuda-test"):
+                (root / "profile.json").write_text(
+                    json.dumps(
+                        {
+                            "asr_python": sys.executable,
+                            "model": "small",
+                            "ffprobe": "ffprobe-test",
+                            "cuda_runtime": cuda_runtime,
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+                result = subprocess.run(
+                    [
+                        shutil.which("powershell") or "powershell",
+                        "-NoProfile",
+                        "-ExecutionPolicy",
+                        "Bypass",
+                        "-Command",
+                        powershell_code,
+                    ],
+                    cwd=root,
+                    env=environment,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    capture_output=True,
+                    check=False,
+                )
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                observed[cuda_runtime] = json.loads(
+                    capture_path.read_text(encoding="utf-8")
+                )
+
+        for arguments in observed.values():
+            for index, argument in enumerate(arguments):
+                if argument.startswith("--"):
+                    self.assertLess(index + 1, len(arguments), argument)
+                    self.assertFalse(arguments[index + 1].startswith("--"), argument)
+        self.assertNotIn("--cuda-runtime", observed[""])
+        cuda_index = observed["cuda-test"].index("--cuda-runtime")
+        self.assertEqual(observed["cuda-test"][cuda_index + 1], "cuda-test")
+
     def test_choose_device_prefers_cuda_with_mixed_precision(self) -> None:
         self.assertEqual(choose_device(1), ("cuda", "int8_float16"))
 

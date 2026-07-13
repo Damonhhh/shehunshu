@@ -6,18 +6,27 @@
 $profile = Get-Content profile.json -Raw -Encoding utf8 | ConvertFrom-Json
 $inputVideo = Join-Path $HOME "Videos\input.mp4"
 $evidenceDirectory = Join-Path $HOME "shehunshu-output\evidence"
-& ([string]$profile.asr_python) -X utf8 scripts/shehunshu_video_ingest.py `
-  --input $inputVideo `
-  --output $evidenceDirectory `
-  --model ([string]$profile.model) `
-  --ffprobe ([string]$profile.ffprobe) `
-  --language zh `
-  --cuda-runtime ([string]$profile.cuda_runtime)
+$ingestArgs = @(
+  "--input"
+  $inputVideo
+  "--output"
+  $evidenceDirectory
+  "--model"
+  [string]$profile.model
+  "--ffprobe"
+  [string]$profile.ffprobe
+  "--language"
+  "zh"
+)
+if (-not [string]::IsNullOrWhiteSpace([string]$profile.cuda_runtime)) {
+  $ingestArgs += @("--cuda-runtime", [string]$profile.cuda_runtime)
+}
+& ([string]$profile.asr_python) -X utf8 scripts/shehunshu_video_ingest.py @ingestArgs
 ```
 
 脚本优先使用 CUDA 和 `int8_float16`，不可用或初始化失败时回退 CPU `int8`。模型、ffmpeg、ffprobe、ASR Python 与 CUDA runtime 均从本地 profile 读取。
 
-默认只使用本机已缓存的模型，不会静默联网。首次准备内置模型别名时，在命令末尾显式添加 `--allow-model-download`；下载完成后移除该标志。优先从 `small` 开始，或把 `--model` 指向已经准备好的本地 snapshot 目录。
+默认只使用本机已缓存的模型，不会静默联网。首次准备内置模型别名时，在执行命令前用 `$ingestArgs += "--allow-model-download"` 显式允许下载；下载完成后移除该行。优先从 `small` 开始，或把 `--model` 指向已经准备好的本地 snapshot 目录。
 
 ## Seven artifacts
 
