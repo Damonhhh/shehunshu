@@ -18,7 +18,7 @@ def sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
-def probe_duration(path: Path, ffprobe: str = "ffprobe") -> float:
+def probe_duration(ffprobe: str, input_path: Path) -> float:
     completed = subprocess.run(
         [
             ffprobe,
@@ -28,7 +28,7 @@ def probe_duration(path: Path, ffprobe: str = "ffprobe") -> float:
             "format=duration",
             "-of",
             "json",
-            str(path),
+            str(input_path),
         ],
         check=True,
         capture_output=True,
@@ -62,34 +62,34 @@ def qa_segments(segments: list[dict[str, Any]], duration: float) -> dict[str, An
         gap = start - previous_end
         if gap >= 15.0:
             long_gaps.append(
-                {"start": previous_end, "end": start, "duration": round(gap, 4)}
+                {"start": previous_end, "end": start, "seconds": round(gap, 4)}
             )
         previous_end = max(previous_end, end)
     tail_gap = duration - previous_end
     if tail_gap >= 15.0:
         long_gaps.append(
-            {"start": previous_end, "end": duration, "duration": round(tail_gap, 4)}
+            {"start": previous_end, "end": duration, "seconds": round(tail_gap, 4)}
         )
 
     positive_duration = sum(
         max(0.0, float(segment["end"]) - float(segment["start"]))
         for segment in ordered
     )
-    coverage = round(min(1.0, positive_duration / duration), 4) if duration > 0 else 0.0
-    low_logprob = [
-        segment for segment in ordered if float(segment.get("avg_logprob", 0.0)) < -1.0
-    ]
-    high_no_speech = [
-        segment
-        for segment in ordered
-        if float(segment.get("no_speech_prob", 0.0)) > 0.6
-    ]
+    coverage_ratio = (
+        round(min(1.0, positive_duration / duration), 4) if duration > 0 else 0.0
+    )
+    low_confidence_count = sum(
+        float(segment.get("avg_logprob", 0.0)) < -1.0 for segment in ordered
+    )
+    high_no_speech_count = sum(
+        float(segment.get("no_speech_prob", 0.0)) > 0.6 for segment in ordered
+    )
     return {
-        "passed": not long_gaps and coverage >= 0.7,
-        "coverage": coverage,
-        "low_logprob": low_logprob,
-        "high_no_speech": high_no_speech,
+        "passed": not long_gaps and coverage_ratio >= 0.7,
+        "coverage_ratio": coverage_ratio,
         "long_gaps": long_gaps,
+        "low_confidence_count": low_confidence_count,
+        "high_no_speech_count": high_no_speech_count,
     }
 
 
@@ -117,31 +117,31 @@ def _render_qa(qa: dict[str, Any]) -> str:
     return (
         "# ASR QA\n\n"
         f"- passed: {str(bool(qa['passed'])).lower()}\n"
-        f"- coverage: {qa['coverage']}\n"
-        f"- low avg_logprob segments: {len(qa['low_logprob'])}\n"
-        f"- high no_speech_prob segments: {len(qa['high_no_speech'])}\n"
+        f"- coverage_ratio: {qa['coverage_ratio']}\n"
+        f"- low_confidence_count: {qa['low_confidence_count']}\n"
+        f"- high_no_speech_count: {qa['high_no_speech_count']}\n"
         f"- long gaps: {json.dumps(qa['long_gaps'], ensure_ascii=False)}\n"
     )
 
 
 def write_artifacts(
     output: Path,
-    source: Path,
+    input_path: Path,
+    model_name: str,
     duration: float,
-    model: str,
     segments: list[dict[str, Any]],
     metadata: dict[str, Any],
-    qa: dict[str, Any],
-) -> list[Path]:
+) -> dict[str, Any]:
     output.mkdir(parents=True, exist_ok=True)
     manifest = {
-        "source": str(source.resolve()),
-        "sha256": sha256_file(source),
-        "duration": duration,
-        "model": model,
-        "created_at_utc": datetime.now(timezone.utc).isoformat(),
-        "metadata": metadata,
+        "source": str(input_path.resolve()),
+        "source_sha256": sha256_file(input_path),
+        "duration_seconds": duration,
+        "model": model_name,
+        "processed_at_utc": datetime.now(timezone.utc).isoformat(),
+        **metadata,
     }
+    qa = qa_segments(segments, duration)
     raw_transcript = _render_raw_transcript(segments)
     corrected_transcript = (
         "# Source Transcript (Corrected)\n\n"
@@ -165,12 +165,10 @@ def write_artifacts(
         "ASR_QA.md": _render_qa(qa),
         "TERM_CORRECTIONS.md": template,
     }
-    written = []
     for name, content in contents.items():
         path = output / name
         path.write_text(content, encoding="utf-8", newline="\n")
-        written.append(path)
-    return written
+    return qa
 
 
 def transcribe(
@@ -254,8 +252,10 @@ def transcribe(
             "fallback_reason": fallback_reason,
             "detected_language": info.language,
             "language_probability": info.language_probability,
-            "ctranslate2_version": ctranslate2.__version__,
-            "faster_whisper_version": faster_whisper.__version__,
+            "versions": {
+                "ctranslate2": ctranslate2.__version__,
+                "faster_whisper": faster_whisper.__version__,
+            },
         }
         return serialized_segments, metadata
     finally:
@@ -279,15 +279,14 @@ def main(argv: list[str] | None = None) -> int:
     if not source.exists():
         raise FileNotFoundError(source)
     output = Path(args.output)
-    duration = probe_duration(source, args.ffprobe)
+    duration = probe_duration(args.ffprobe, source)
     segments, metadata = transcribe(
         source,
         model_name=args.model,
         language=args.language,
         cuda_runtime=args.cuda_runtime,
     )
-    qa = qa_segments(segments, duration)
-    write_artifacts(output, source, duration, args.model, segments, metadata, qa)
+    qa = write_artifacts(output, source, args.model, duration, segments, metadata)
     return 0 if qa["passed"] else 2
 
 

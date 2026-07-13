@@ -42,7 +42,18 @@ class VideoIngestPureFunctionTests(unittest.TestCase):
             duration=30.0,
         )
 
-        self.assertEqual(qa["long_gaps"], [{"start": 5.0, "end": 25.5, "duration": 20.5}])
+        self.assertEqual(
+            set(qa),
+            {
+                "passed",
+                "coverage_ratio",
+                "long_gaps",
+                "low_confidence_count",
+                "high_no_speech_count",
+            },
+        )
+        self.assertEqual(qa["coverage_ratio"], 0.3167)
+        self.assertEqual(qa["long_gaps"], [{"start": 5.0, "end": 25.5, "seconds": 20.5}])
         self.assertFalse(qa["passed"])
 
     def test_sha256_file_hashes_files_larger_than_one_chunk(self) -> None:
@@ -61,16 +72,16 @@ class VideoIngestPureFunctionTests(unittest.TestCase):
 
         qa = qa_segments(segments, duration=25.0)
 
-        self.assertEqual(qa["coverage"], 0.4)
-        self.assertEqual(qa["long_gaps"], [{"start": 10.0, "end": 25.0, "duration": 15.0}])
-        self.assertEqual([segment["id"] for segment in qa["low_logprob"]], [2])
-        self.assertEqual([segment["id"] for segment in qa["high_no_speech"]], [1])
+        self.assertEqual(qa["coverage_ratio"], 0.4)
+        self.assertEqual(qa["long_gaps"], [{"start": 10.0, "end": 25.0, "seconds": 15.0}])
+        self.assertEqual(qa["low_confidence_count"], 1)
+        self.assertEqual(qa["high_no_speech_count"], 1)
         self.assertFalse(qa["passed"])
 
     def test_probe_duration_reads_ffprobe_json_as_utf8(self) -> None:
         completed = unittest.mock.Mock(stdout='{"format":{"duration":"61.25"}}')
         with patch("shehunshu_video_ingest.subprocess.run", return_value=completed) as run:
-            duration = probe_duration(Path("source.mp4"), ffprobe="custom-ffprobe")
+            duration = probe_duration("custom-ffprobe", Path("source.mp4"))
 
         self.assertEqual(duration, 61.25)
         run.assert_called_once_with(
@@ -110,8 +121,7 @@ class VideoIngestPureFunctionTests(unittest.TestCase):
             "fallback_reason": None,
             "detected_language": "zh",
             "language_probability": 0.99,
-            "ctranslate2_version": "4.test",
-            "faster_whisper_version": "1.test",
+            "versions": {"ctranslate2": "4.test", "faster_whisper": "1.test"},
         }
 
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -120,7 +130,7 @@ class VideoIngestPureFunctionTests(unittest.TestCase):
             source.write_bytes(b"source evidence")
             output = root / "run"
 
-            written = write_artifacts(output, source, 3.25, "small", segments, metadata, qa)
+            returned_qa = write_artifacts(output, source, "small", 3.25, segments, metadata)
 
             expected_names = {
                 "RUN_MANIFEST.json",
@@ -131,17 +141,42 @@ class VideoIngestPureFunctionTests(unittest.TestCase):
                 "ASR_QA.md",
                 "TERM_CORRECTIONS.md",
             }
-            self.assertEqual({path.name for path in written}, expected_names)
             self.assertEqual({path.name for path in output.iterdir()}, expected_names)
+            self.assertEqual(returned_qa, qa)
             manifest = json.loads((output / "RUN_MANIFEST.json").read_text(encoding="utf-8"))
+            self.assertEqual(
+                set(manifest),
+                {
+                    "source",
+                    "source_sha256",
+                    "duration_seconds",
+                    "model",
+                    "processed_at_utc",
+                    "requested_device",
+                    "actual_device",
+                    "compute_type",
+                    "fallback_reason",
+                    "detected_language",
+                    "language_probability",
+                    "versions",
+                },
+            )
             self.assertEqual(manifest["source"], str(source.resolve()))
-            self.assertEqual(manifest["sha256"], hashlib.sha256(b"source evidence").hexdigest())
-            self.assertEqual(manifest["metadata"], metadata)
+            self.assertEqual(
+                manifest["source_sha256"], hashlib.sha256(b"source evidence").hexdigest()
+            )
+            self.assertEqual(manifest["duration_seconds"], 3.25)
+            self.assertEqual(manifest["versions"], metadata["versions"])
             self.assertIn("你好，世界", (output / "asr_raw.jsonl").read_text(encoding="utf-8"))
             self.assertNotIn("\\u4f60", (output / "asr_raw.jsonl").read_text(encoding="utf-8"))
             corrected = (output / "SOURCE_TRANSCRIPT.md").read_text(encoding="utf-8")
             self.assertIn("# Source Transcript (Corrected)", corrected)
             self.assertIn("not-yet-manually-corrected", corrected)
+            qa_markdown = (output / "ASR_QA.md").read_text(encoding="utf-8")
+            self.assertIn("coverage_ratio: 1.0", qa_markdown)
+            self.assertIn("low_confidence_count: 0", qa_markdown)
+            self.assertIn("high_no_speech_count: 0", qa_markdown)
+            self.assertIn("long gaps: []", qa_markdown)
             self.assertEqual(
                 (output / "TERM_CORRECTIONS.md").read_text(encoding="utf-8"),
                 "# Term Corrections\n\n"
@@ -252,8 +287,10 @@ class VideoIngestPureFunctionTests(unittest.TestCase):
         self.assertEqual(metadata["fallback_reason"], "RuntimeError: CUDA initialization failed")
         self.assertEqual(metadata["detected_language"], "zh")
         self.assertEqual(metadata["language_probability"], 0.98)
-        self.assertEqual(metadata["ctranslate2_version"], "4.fake")
-        self.assertEqual(metadata["faster_whisper_version"], "1.fake")
+        self.assertEqual(
+            metadata["versions"],
+            {"ctranslate2": "4.fake", "faster_whisper": "1.fake"},
+        )
 
 
 if __name__ == "__main__":
