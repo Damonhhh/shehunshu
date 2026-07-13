@@ -24,7 +24,10 @@ def _read_json(path: Path) -> dict[str, Any]:
     if not path.exists():
         return {}
     with path.open(encoding="utf-8") as profile_file:
-        return json.load(profile_file)
+        profile: Any = json.load(profile_file)
+    if not isinstance(profile, dict):
+        raise ValueError(f"{path} must contain a JSON object")
+    return profile
 
 
 def load_profile(
@@ -37,4 +40,9 @@ def load_profile(
     missing = sorted(REQUIRED_KEYS.difference(profile))
     if missing:
         raise ValueError(f"missing required profile keys: {', '.join(missing)}")
+
+    for key in sorted(REQUIRED_KEYS):
+        value = profile[key]
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(f"profile key '{key}' must be a non-empty string")
     return profile
