@@ -1,10 +1,13 @@
 [CmdletBinding()]
 param(
-    [string]$RepoRoot = (Split-Path -Parent $PSScriptRoot),
+    [string]$RepoRoot,
     [switch]$SkipUnitTests
 )
 
 $ErrorActionPreference = "Stop"
+if ([string]::IsNullOrWhiteSpace($RepoRoot)) {
+    $RepoRoot = Split-Path -Parent $PSScriptRoot
+}
 $root = [System.IO.Path]::GetFullPath($RepoRoot)
 $portableValidator = Join-Path $root "scripts\validate_skill.py"
 $privacyScan = Join-Path $root "scripts\privacy_scan.ps1"

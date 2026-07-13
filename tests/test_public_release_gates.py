@@ -270,6 +270,29 @@ class PrivacyScanTests(unittest.TestCase):
 
 
 class PublicValidatorTests(unittest.TestCase):
+    def test_public_gate_defaults_to_its_own_repository_root(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            result = subprocess.run(
+                [
+                    POWERSHELL,
+                    "-NoProfile",
+                    "-ExecutionPolicy",
+                    "Bypass",
+                    "-File",
+                    str(PUBLIC_VALIDATOR),
+                    "-SkipUnitTests",
+                ],
+                cwd=temporary_directory,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                capture_output=True,
+                check=False,
+            )
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("Public repository validation passed", result.stdout)
+
     def test_portable_public_gate_runs_without_unit_test_recursion(self) -> None:
         result = subprocess.run(
             [
