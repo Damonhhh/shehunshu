@@ -1,4 +1,4 @@
 interface:
   display_name: "摄魂术"
   short_description: "蒸馏长内容并路由为可复用知识资产或经过测试的可调用技能"
-  default_prompt: "Use $shehunshu to distill this long-form source into reusable knowledge or a tested skill pack."
+  default_prompt: "Use $shehunshu to distill this source and apply the correct delivery route."
