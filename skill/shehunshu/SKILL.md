@@ -1,6 +1,6 @@
 ---
 name: shehunshu
-description: [TODO: Complete and informative explanation of what the skill does and when to use it. Include WHEN to use this skill - specific scenarios, file types, or tasks that trigger it.]
+description: Distill long-form sources into reusable knowledge assets or tested Codex skill packs.
 ---
 
 # Shehunshu
