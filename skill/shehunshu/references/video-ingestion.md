@@ -1,0 +1,21 @@
+# Video ingestion
+
+## GPU-first command
+
+```powershell
+python -X utf8 scripts/shehunshu_video_ingest.py --profile profile.json --source <video> --output <evidence-directory>
+```
+
+脚本优先使用 CUDA 和 `int8_float16`，不可用或初始化失败时回退 CPU `int8`。模型、ffmpeg、ffprobe、ASR Python 与 CUDA runtime 均从本地 profile 读取。
+
+## Seven artifacts
+
+一次成功摄取生成七项证据：`source.json`、`media-info.json`、`transcript.raw.json`、`transcript.raw.srt`、`transcript.corrected.md`、`term-corrections.md`、`qa-report.json`。`transcript.raw.*` 是不可变原始证据，术语校订只写入 corrected 文件和 correction log。
+
+## QA and review
+
+QA 检查覆盖率、首尾缺口、中段长缺口、空文本和时间轴异常。证据已落盘但 QA 不通过时进程退出码为 `2`，供调用者区分“摄取失败”和“需要人工复核”。专有名词、人名、产品名必须人工校订；不得改写原始转录来掩盖识别错误。
+
+## Privacy gate
+
+输出目录在写入前接受 Git 边界检查。不得把证据目录放进公共仓库、已跟踪目录或将被提交的位置。发布前只复制经过 publication check 的派生内容，原视频、字幕、截图和真实 profile 留在本地。
