@@ -1,0 +1,44 @@
+{
+  "should_trigger": [
+    {
+      "prompt": "{{positive prompt 1}}",
+      "expected_behavior": "{{why the skill should run and what it should do}}"
+    },
+    {
+      "prompt": "{{positive prompt 2}}",
+      "expected_behavior": "{{why the skill should run and what it should do}}"
+    },
+    {
+      "prompt": "{{positive prompt 3}}",
+      "expected_behavior": "{{why the skill should run and what it should do}}"
+    }
+  ],
+  "should_not_trigger": [
+    {
+      "prompt": "{{negative prompt 1}}",
+      "expected_behavior": "{{which skill or ordinary response should handle it}}"
+    },
+    {
+      "prompt": "{{negative prompt 2}}",
+      "expected_behavior": "{{which skill or ordinary response should handle it}}"
+    }
+  ],
+  "edge_case": [
+    {
+      "prompt": "{{edge prompt}}",
+      "expected_behavior": "{{clarify, refuse, or downgrade safely}}"
+    }
+  ],
+  "sibling_confusion": [
+    {
+      "prompt": "{{sibling prompt}}",
+      "expected_behavior": "{{name the sibling route and do not trigger this skill}}"
+    }
+  ],
+  "thresholds": {
+    "positive_target": 1.0,
+    "positive_minimum": 0.8,
+    "negative_pass_rate": 1.0,
+    "sibling_pass_rate": 1.0
+  }
+}
