@@ -4,6 +4,9 @@ import types
 import unittest
 import hashlib
 import json
+import os
+import shutil
+import subprocess
 from pathlib import Path
 from unittest.mock import patch
 
@@ -13,6 +16,7 @@ sys.path.insert(0, str(SCRIPTS_DIR))
 
 from shehunshu_video_ingest import (
     choose_device,
+    ensure_output_is_private,
     format_srt_time,
     main,
     probe_duration,
@@ -78,6 +82,23 @@ class VideoIngestPureFunctionTests(unittest.TestCase):
         self.assertEqual(qa["high_no_speech_count"], 1)
         self.assertFalse(qa["passed"])
 
+    def test_qa_coverage_uses_clipped_interval_union_without_double_counting(self) -> None:
+        clean = {"avg_logprob": 0.0, "no_speech_prob": 0.0}
+        segments = [
+            {"start": -5.0, "end": 15.0, **clean},
+            {"start": 29.0, "end": 44.0, **clean},
+            {"start": 58.0, "end": 73.0, **clean},
+            {"start": 87.0, "end": 105.0, **clean},
+            {"start": 0.0, "end": 15.0, **clean},
+            {"start": 29.0, "end": 39.0, **clean},
+        ]
+
+        qa = qa_segments(segments, duration=100.0)
+
+        self.assertEqual(qa["coverage_ratio"], 0.58)
+        self.assertEqual(qa["long_gaps"], [])
+        self.assertFalse(qa["passed"])
+
     def test_probe_duration_reads_ffprobe_json_as_utf8(self) -> None:
         completed = unittest.mock.Mock(stdout='{"format":{"duration":"61.25"}}')
         with patch("shehunshu_video_ingest.subprocess.run", return_value=completed) as run:
@@ -101,6 +122,25 @@ class VideoIngestPureFunctionTests(unittest.TestCase):
             encoding="utf-8",
         )
 
+    @unittest.skipUnless(shutil.which("git"), "git is unavailable")
+    def test_git_output_privacy_requires_an_ignored_target_inside_a_worktree(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            repository = Path(temp_dir)
+            subprocess.run(
+                ["git", "init", "--quiet"],
+                cwd=repository,
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            output = repository / "evidence"
+
+            with self.assertRaisesRegex(RuntimeError, "not ignored"):
+                ensure_output_is_private(output)
+
+            (repository / ".gitignore").write_text("evidence/\n", encoding="utf-8")
+            ensure_output_is_private(output)
+
     def test_write_artifacts_creates_the_seven_file_evidence_set(self) -> None:
         segments = [
             {
@@ -115,6 +155,7 @@ class VideoIngestPureFunctionTests(unittest.TestCase):
         ]
         qa = qa_segments(segments, duration=3.25)
         metadata = {
+            "_source_sha256": hashlib.sha256(b"source evidence").hexdigest(),
             "requested_device": "cuda",
             "actual_device": "cuda",
             "compute_type": "int8_float16",
@@ -192,6 +233,79 @@ class VideoIngestPureFunctionTests(unittest.TestCase):
                 "- reviewed_at:\n",
             )
 
+    def test_write_artifacts_refuses_to_overwrite_an_existing_evidence_directory(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            source = root / "source.mp4"
+            source.write_bytes(b"source")
+            output = root / "run"
+            output.mkdir()
+            transcript = output / "SOURCE_TRANSCRIPT.md"
+            corrections = output / "TERM_CORRECTIONS.md"
+            transcript.write_text("manual transcript\n", encoding="utf-8")
+            corrections.write_text("manual corrections\n", encoding="utf-8")
+
+            with self.assertRaises(FileExistsError):
+                write_artifacts(output, source, "small", 1.0, [], {})
+
+            self.assertEqual(transcript.read_text(encoding="utf-8"), "manual transcript\n")
+            self.assertEqual(corrections.read_text(encoding="utf-8"), "manual corrections\n")
+            self.assertEqual(
+                {path.name for path in output.iterdir()},
+                {"SOURCE_TRANSCRIPT.md", "TERM_CORRECTIONS.md"},
+            )
+
+    def test_write_artifacts_cleans_staging_when_the_third_write_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            source = root / "source.mp4"
+            source.write_bytes(b"source")
+            output = root / "run"
+            real_write_text = Path.write_text
+            write_count = 0
+
+            def fail_third_write(path, content, *args, **kwargs):
+                nonlocal write_count
+                write_count += 1
+                if write_count == 3:
+                    raise OSError("third artifact write failed")
+                return real_write_text(path, content, *args, **kwargs)
+
+            with patch.object(Path, "write_text", autospec=True, side_effect=fail_third_write):
+                with self.assertRaisesRegex(OSError, "third artifact write failed"):
+                    write_artifacts(
+                        output,
+                        source,
+                        "small",
+                        1.0,
+                        [],
+                        {"_source_sha256": hashlib.sha256(b"source").hexdigest()},
+                    )
+
+            self.assertFalse(output.exists())
+            self.assertEqual([path.name for path in root.iterdir()], ["source.mp4"])
+
+    def test_write_artifacts_rejects_a_source_that_changed_after_verification(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            source = root / "source.mp4"
+            source.write_bytes(b"original source")
+            verified_hash = sha256_file(source)
+            source.write_bytes(b"changed source")
+            output = root / "run"
+
+            with self.assertRaisesRegex(RuntimeError, "source changed"):
+                write_artifacts(
+                    output,
+                    source,
+                    "small",
+                    1.0,
+                    [],
+                    {"_source_sha256": verified_hash},
+                )
+
+            self.assertFalse(output.exists())
+
     def test_main_returns_two_after_writing_artifacts_when_qa_fails(self) -> None:
         segments = [
             {
@@ -226,6 +340,50 @@ class VideoIngestPureFunctionTests(unittest.TestCase):
 
             with self.assertRaises(FileNotFoundError):
                 main(["--input", str(missing), "--output", str(Path(temp_dir) / "run")])
+
+    def test_main_rejects_a_source_changed_during_transcription_without_writing(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            source = root / "source.mp4"
+            source.write_bytes(b"source")
+            output = root / "run"
+            with (
+                patch("shehunshu_video_ingest.probe_duration", return_value=1.0),
+                patch("shehunshu_video_ingest.transcribe", return_value=([], {})),
+                patch(
+                    "shehunshu_video_ingest.sha256_file",
+                    side_effect=["before-transcription", "after-transcription"],
+                ),
+            ):
+                with self.assertRaisesRegex(RuntimeError, "source changed"):
+                    main(["--input", str(source), "--output", str(output)])
+
+            self.assertFalse(output.exists())
+
+    def test_main_checks_git_output_privacy_before_transcription(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            source = root / "source.mp4"
+            source.write_bytes(b"source")
+            transcribe_mock = unittest.mock.Mock()
+            with (
+                patch(
+                    "shehunshu_video_ingest.ensure_output_is_private",
+                    side_effect=RuntimeError("output is not ignored"),
+                ),
+                patch("shehunshu_video_ingest.transcribe", transcribe_mock),
+            ):
+                with self.assertRaisesRegex(RuntimeError, "not ignored"):
+                    main(
+                        [
+                            "--input",
+                            str(source),
+                            "--output",
+                            str(root / "unsafe-output"),
+                        ]
+                    )
+
+            transcribe_mock.assert_not_called()
 
     def test_transcribe_retries_cpu_once_when_cuda_initialization_fails(self) -> None:
         model_initializations = []
@@ -294,6 +452,137 @@ class VideoIngestPureFunctionTests(unittest.TestCase):
         self.assertEqual(metadata["ctranslate2_version"], "4.fake")
         self.assertEqual(metadata["faster_whisper_version"], "1.fake")
         self.assertNotIn("versions", metadata)
+
+    def test_transcribe_retries_cpu_once_when_cuda_generator_fails_late(self) -> None:
+        model_initializations = []
+        transcribe_devices = []
+        segment = types.SimpleNamespace(
+            id=1,
+            start=0.0,
+            end=1.0,
+            text="complete cpu result",
+            avg_logprob=-0.1,
+            no_speech_prob=0.01,
+            words=[],
+        )
+        info = types.SimpleNamespace(language="en", language_probability=0.9)
+
+        class FakeWhisperModel:
+            def __init__(self, model_name, device, compute_type):
+                self.device = device
+                model_initializations.append((device, compute_type))
+
+            def transcribe(self, source, **kwargs):
+                transcribe_devices.append(self.device)
+                if self.device == "cuda":
+                    def delayed_failure():
+                        yield segment
+                        raise RuntimeError("CUDA failed during iteration")
+
+                    return delayed_failure(), info
+                return iter([segment]), info
+
+        fake_ctranslate2 = types.SimpleNamespace(
+            __version__="4.fake",
+            get_cuda_device_count=lambda: 1,
+        )
+        fake_faster_whisper = types.SimpleNamespace(
+            __version__="1.fake",
+            WhisperModel=FakeWhisperModel,
+        )
+        with patch.dict(
+            sys.modules,
+            {"ctranslate2": fake_ctranslate2, "faster_whisper": fake_faster_whisper},
+        ):
+            segments, metadata = transcribe(Path("input.mp4"))
+
+        self.assertEqual(
+            model_initializations,
+            [("cuda", "int8_float16"), ("cpu", "int8")],
+        )
+        self.assertEqual(transcribe_devices, ["cuda", "cpu"])
+        self.assertEqual([item["text"] for item in segments], ["complete cpu result"])
+        self.assertEqual(metadata["actual_device"], "cpu")
+        self.assertEqual(
+            metadata["fallback_reason"],
+            "RuntimeError: CUDA failed during iteration",
+        )
+
+    def test_transcribe_rejects_a_missing_cuda_runtime_directory(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            missing = Path(temp_dir) / "missing-cuda-runtime"
+            original_path = os.environ.get("PATH")
+            try:
+                with self.assertRaises(NotADirectoryError):
+                    transcribe(Path("input.mp4"), cuda_runtime=str(missing))
+            finally:
+                observed_path = os.environ.get("PATH")
+                if original_path is None:
+                    os.environ.pop("PATH", None)
+                else:
+                    os.environ["PATH"] = original_path
+
+        self.assertEqual(observed_path, original_path)
+
+    def test_transcribe_restores_path_when_add_dll_directory_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as cuda_runtime:
+            original_path = os.environ.get("PATH")
+            try:
+                with patch(
+                    "shehunshu_video_ingest.os.add_dll_directory",
+                    create=True,
+                    side_effect=OSError("DLL registration failed"),
+                ):
+                    with self.assertRaisesRegex(OSError, "DLL registration failed"):
+                        transcribe(Path("input.mp4"), cuda_runtime=cuda_runtime)
+            finally:
+                observed_path = os.environ.get("PATH")
+                if original_path is None:
+                    os.environ.pop("PATH", None)
+                else:
+                    os.environ["PATH"] = original_path
+
+        self.assertEqual(observed_path, original_path)
+
+    def test_transcribe_closes_the_cuda_runtime_dll_handle(self) -> None:
+        info = types.SimpleNamespace(language="en", language_probability=1.0)
+
+        class FakeWhisperModel:
+            def __init__(self, model_name, device, compute_type):
+                pass
+
+            def transcribe(self, source, **kwargs):
+                return iter([]), info
+
+        fake_ctranslate2 = types.SimpleNamespace(
+            __version__="4.fake",
+            get_cuda_device_count=lambda: 0,
+        )
+        fake_faster_whisper = types.SimpleNamespace(
+            __version__="1.fake",
+            WhisperModel=FakeWhisperModel,
+        )
+        dll_handle = unittest.mock.Mock()
+        original_path = os.environ.get("PATH")
+        with tempfile.TemporaryDirectory() as cuda_runtime:
+            with (
+                patch.dict(
+                    sys.modules,
+                    {
+                        "ctranslate2": fake_ctranslate2,
+                        "faster_whisper": fake_faster_whisper,
+                    },
+                ),
+                patch(
+                    "shehunshu_video_ingest.os.add_dll_directory",
+                    create=True,
+                    return_value=dll_handle,
+                ),
+            ):
+                transcribe(Path("input.mp4"), cuda_runtime=cuda_runtime)
+
+        dll_handle.close.assert_called_once_with()
+        self.assertEqual(os.environ.get("PATH"), original_path)
 
 
 if __name__ == "__main__":

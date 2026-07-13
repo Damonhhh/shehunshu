@@ -4,7 +4,9 @@ import argparse
 import hashlib
 import json
 import os
+import shutil
 import subprocess
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -54,27 +56,37 @@ def format_srt_time(seconds: float) -> str:
 
 def qa_segments(segments: list[dict[str, Any]], duration: float) -> dict[str, Any]:
     ordered = sorted(segments, key=lambda segment: float(segment["start"]))
+    intervals = []
+    if duration > 0:
+        for segment in ordered:
+            start = max(0.0, min(duration, float(segment["start"])))
+            end = max(0.0, min(duration, float(segment["end"])))
+            if end > start:
+                intervals.append((start, end))
+
+    merged_intervals: list[list[float]] = []
+    for start, end in intervals:
+        if merged_intervals and start <= merged_intervals[-1][1]:
+            merged_intervals[-1][1] = max(merged_intervals[-1][1], end)
+        else:
+            merged_intervals.append([start, end])
+
     long_gaps: list[dict[str, float]] = []
     previous_end = 0.0
-    for segment in ordered:
-        start = float(segment["start"])
-        end = float(segment["end"])
+    for start, end in merged_intervals:
         gap = start - previous_end
         if gap >= 15.0:
             long_gaps.append(
                 {"start": previous_end, "end": start, "seconds": round(gap, 4)}
             )
-        previous_end = max(previous_end, end)
+        previous_end = end
     tail_gap = duration - previous_end
     if tail_gap >= 15.0:
         long_gaps.append(
             {"start": previous_end, "end": duration, "seconds": round(tail_gap, 4)}
         )
 
-    positive_duration = sum(
-        max(0.0, float(segment["end"]) - float(segment["start"]))
-        for segment in ordered
-    )
+    positive_duration = sum(end - start for start, end in merged_intervals)
     coverage_ratio = (
         round(min(1.0, positive_duration / duration), 4) if duration > 0 else 0.0
     )
@@ -132,14 +144,23 @@ def write_artifacts(
     segments: list[dict[str, Any]],
     metadata: dict[str, Any],
 ) -> dict[str, Any]:
-    output.mkdir(parents=True, exist_ok=True)
+    if output.exists():
+        raise FileExistsError(output)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    manifest_metadata = dict(metadata)
+    try:
+        verified_source_sha256 = manifest_metadata.pop("_source_sha256")
+    except KeyError as error:
+        raise ValueError("metadata is missing verified source hash") from error
+    if sha256_file(input_path) != verified_source_sha256:
+        raise RuntimeError("source changed after fingerprint verification")
     manifest = {
         "source": str(input_path.resolve()),
-        "source_sha256": sha256_file(input_path),
+        "source_sha256": verified_source_sha256,
         "duration_seconds": duration,
         "model": model_name,
         "processed_at_utc": datetime.now(timezone.utc).isoformat(),
-        **metadata,
+        **manifest_metadata,
     }
     qa = qa_segments(segments, duration)
     raw_transcript = _render_raw_transcript(segments)
@@ -165,9 +186,21 @@ def write_artifacts(
         "ASR_QA.md": _render_qa(qa),
         "TERM_CORRECTIONS.md": template,
     }
-    for name, content in contents.items():
-        path = output / name
-        path.write_text(content, encoding="utf-8", newline="\n")
+    staging = Path(
+        tempfile.mkdtemp(
+            dir=output.parent,
+            prefix=f".{output.name}.",
+            suffix=".tmp",
+        )
+    )
+    try:
+        for name, content in contents.items():
+            path = staging / name
+            path.write_text(content, encoding="utf-8", newline="\n")
+        staging.rename(output)
+    except Exception:
+        shutil.rmtree(staging, ignore_errors=True)
+        raise
     return qa
 
 
@@ -177,73 +210,81 @@ def transcribe(
     language: str = "auto",
     cuda_runtime: str = "",
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    old_path = os.environ.get("PATH", "")
+    old_path = os.environ.get("PATH")
     dll_directory = None
-    if cuda_runtime:
-        os.environ["PATH"] = cuda_runtime + os.pathsep + old_path
-        add_dll_directory = getattr(os, "add_dll_directory", None)
-        if add_dll_directory is not None:
-            dll_directory = add_dll_directory(cuda_runtime)
-
     try:
+        if cuda_runtime:
+            runtime_path = Path(cuda_runtime)
+            if not runtime_path.is_dir():
+                raise NotADirectoryError(cuda_runtime)
+            os.environ["PATH"] = cuda_runtime + os.pathsep + (old_path or "")
+            add_dll_directory = getattr(os, "add_dll_directory", None)
+            if add_dll_directory is not None:
+                dll_directory = add_dll_directory(cuda_runtime)
+
         import ctranslate2
         import faster_whisper
 
         requested_device, requested_compute_type = choose_device(
             ctranslate2.get_cuda_device_count()
         )
+
+        def run_device_attempt(
+            device: str,
+            compute: str,
+        ) -> tuple[list[dict[str, Any]], Any]:
+            whisper_model = faster_whisper.WhisperModel(
+                model_name,
+                device=device,
+                compute_type=compute,
+            )
+            segment_iterator, attempt_info = whisper_model.transcribe(
+                str(source),
+                language=None if language == "auto" else language,
+                vad_filter=True,
+                word_timestamps=True,
+                condition_on_previous_text=True,
+            )
+            attempt_segments = []
+            for segment in segment_iterator:
+                attempt_segments.append(
+                    {
+                        "id": segment.id,
+                        "start": segment.start,
+                        "end": segment.end,
+                        "text": segment.text,
+                        "avg_logprob": segment.avg_logprob,
+                        "no_speech_prob": segment.no_speech_prob,
+                        "words": [
+                            {
+                                "start": word.start,
+                                "end": word.end,
+                                "word": word.word,
+                                "probability": word.probability,
+                            }
+                            for word in (segment.words or [])
+                        ],
+                    }
+                )
+            return attempt_segments, attempt_info
+
         actual_device = requested_device
         compute_type = requested_compute_type
         fallback_reason = None
         if requested_device == "cuda":
             try:
-                whisper_model = faster_whisper.WhisperModel(
-                    model_name,
-                    device="cuda",
-                    compute_type="int8_float16",
+                serialized_segments, info = run_device_attempt(
+                    "cuda", "int8_float16"
                 )
             except Exception as error:
                 fallback_reason = f"{type(error).__name__}: {error}"
                 actual_device, compute_type = "cpu", "int8"
-                whisper_model = faster_whisper.WhisperModel(
-                    model_name,
-                    device=actual_device,
-                    compute_type=compute_type,
+                serialized_segments, info = run_device_attempt(
+                    actual_device, compute_type
                 )
         else:
-            whisper_model = faster_whisper.WhisperModel(
-                model_name,
-                device=actual_device,
-                compute_type=compute_type,
-            )
-
-        segment_iterator, info = whisper_model.transcribe(
-            str(source),
-            language=None if language == "auto" else language,
-            vad_filter=True,
-            word_timestamps=True,
-            condition_on_previous_text=True,
-        )
-        serialized_segments = []
-        for segment in segment_iterator:
-            serialized_segments.append(
-                {
-                    "id": segment.id,
-                    "start": segment.start,
-                    "end": segment.end,
-                    "text": segment.text,
-                    "avg_logprob": segment.avg_logprob,
-                    "no_speech_prob": segment.no_speech_prob,
-                    "words": [
-                        {
-                            "start": word.start,
-                            "end": word.end,
-                            "word": word.word,
-                            "probability": word.probability,
-                        }
-                        for word in (segment.words or [])
-                    ],
-                }
+            serialized_segments, info = run_device_attempt(
+                actual_device, compute_type
             )
         metadata = {
             "requested_device": requested_device,
@@ -257,10 +298,66 @@ def transcribe(
         }
         return serialized_segments, metadata
     finally:
-        if dll_directory is not None:
-            dll_directory.close()
-        if cuda_runtime:
-            os.environ["PATH"] = old_path
+        try:
+            if dll_directory is not None:
+                dll_directory.close()
+        finally:
+            if cuda_runtime:
+                if old_path is None:
+                    os.environ.pop("PATH", None)
+                else:
+                    os.environ["PATH"] = old_path
+
+
+def ensure_output_is_private(output: Path) -> None:
+    resolved_output = output.resolve()
+    anchor = resolved_output
+    while not anchor.exists() and anchor != anchor.parent:
+        anchor = anchor.parent
+    try:
+        worktree = subprocess.run(
+            ["git", "-C", str(anchor), "rev-parse", "--show-toplevel"],
+            check=False,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+        )
+    except FileNotFoundError:
+        return
+    if worktree.returncode != 0:
+        return
+
+    worktree_root = Path(worktree.stdout.strip()).resolve()
+    try:
+        relative_output = resolved_output.relative_to(worktree_root)
+    except ValueError:
+        return
+    ignored_candidates = [
+        str(relative_output),
+        str(relative_output / ".shehunshu-evidence"),
+    ]
+    for candidate in ignored_candidates:
+        try:
+            ignored = subprocess.run(
+                [
+                    "git",
+                    "-C",
+                    str(worktree_root),
+                    "check-ignore",
+                    "--quiet",
+                    "--no-index",
+                    "--",
+                    candidate,
+                ],
+                check=False,
+            )
+        except FileNotFoundError:
+            return
+        if ignored.returncode == 0:
+            return
+    raise RuntimeError(
+        f"output path is inside a Git worktree and is not ignored: {resolved_output}"
+    )
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -277,6 +374,8 @@ def main(argv: list[str] | None = None) -> int:
     if not source.exists():
         raise FileNotFoundError(source)
     output = Path(args.output)
+    ensure_output_is_private(output)
+    source_sha256_before = sha256_file(source)
     duration = probe_duration(args.ffprobe, source)
     segments, metadata = transcribe(
         source,
@@ -284,6 +383,10 @@ def main(argv: list[str] | None = None) -> int:
         language=args.language,
         cuda_runtime=args.cuda_runtime,
     )
+    source_sha256_after = sha256_file(source)
+    if source_sha256_after != source_sha256_before:
+        raise RuntimeError("source changed during transcription")
+    metadata = {**metadata, "_source_sha256": source_sha256_before}
     qa = write_artifacts(output, source, args.model, duration, segments, metadata)
     return 0 if qa["passed"] else 2
 
