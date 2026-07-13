@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import subprocess
 import tempfile
 import unittest
@@ -10,36 +11,35 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = REPO_ROOT / "skill" / "shehunshu" / "scripts" / "validate_generated_skills.ps1"
 FIXTURES = REPO_ROOT / "tests" / "fixtures" / "generated-skills"
 OFFICIAL_VALIDATOR = (
-    Path.home()
-    / ".codex"
-    / "skills"
-    / ".system"
-    / "skill-creator"
-    / "scripts"
-    / "quick_validate.py"
+    REPO_ROOT / "scripts" / "validate_skill.py"
 )
 
 
 def run_validator(root: Path) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        [
-            "powershell",
-            "-NoProfile",
-            "-ExecutionPolicy",
-            "Bypass",
-            "-File",
-            str(SCRIPT),
-            "-Root",
-            str(root),
-            "-ValidatorPath",
-            str(OFFICIAL_VALIDATOR),
-        ],
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        capture_output=True,
-        check=False,
-    )
+    with tempfile.TemporaryDirectory() as clean_home:
+        environment = os.environ.copy()
+        environment["USERPROFILE"] = clean_home
+        environment["HOME"] = clean_home
+        return subprocess.run(
+            [
+                "powershell",
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                str(SCRIPT),
+                "-Root",
+                str(root),
+                "-ValidatorPath",
+                str(OFFICIAL_VALIDATOR),
+            ],
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            capture_output=True,
+            check=False,
+            env=environment,
+        )
 
 
 class GeneratedSkillValidatorTests(unittest.TestCase):
@@ -61,6 +61,18 @@ class GeneratedSkillValidatorTests(unittest.TestCase):
 
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("No SKILL.md files found", result.stdout + result.stderr)
+
+    def test_missing_trigger_evaluation_record_fails(self) -> None:
+        result = run_validator(FIXTURES / "missing-trigger-skill")
+
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("test-prompts.json", result.stdout + result.stderr)
+
+    def test_failed_trigger_evaluation_blocks_release(self) -> None:
+        result = run_validator(FIXTURES / "failed-trigger-skill")
+
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("should_not_trigger", result.stdout + result.stderr)
 
 
 if __name__ == "__main__":

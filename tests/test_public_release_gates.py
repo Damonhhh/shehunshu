@@ -29,6 +29,14 @@ def run_portable(path: Path) -> subprocess.CompletedProcess[str]:
 
 
 class PortableSkillValidatorTests(unittest.TestCase):
+    def write_skill(self, root: Path, directory_name: str, frontmatter: str) -> Path:
+        skill_directory = root / directory_name
+        skill_directory.mkdir()
+        (skill_directory / "SKILL.md").write_text(
+            "---\n" + frontmatter + "\n---\n\n# Fixture\n", encoding="utf-8"
+        )
+        return skill_directory
+
     def test_root_skill_and_references_are_valid(self) -> None:
         result = run_portable(REPO_ROOT / "skill" / "shehunshu")
 
@@ -47,6 +55,58 @@ class PortableSkillValidatorTests(unittest.TestCase):
 
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("Unexpected key(s)", result.stdout + result.stderr)
+
+    def test_name_rejects_underscore_and_directory_mismatch(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            skill = self.write_skill(
+                Path(temporary_directory),
+                "bad_name",
+                "name: bad_name\ndescription: A valid-length description.",
+            )
+            result = run_portable(skill)
+
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("hyphen-case", result.stdout + result.stderr)
+
+    def test_non_string_yaml_scalars_and_collections_are_rejected(self) -> None:
+        invalid_values = ("123", "true", "null", "[one, two]", "{kind: value}")
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            for index, invalid_value in enumerate(invalid_values):
+                skill = self.write_skill(
+                    root,
+                    f"scalar-{index}",
+                    f"name: scalar-{index}\ndescription: {invalid_value}",
+                )
+                result = run_portable(skill)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn("string", result.stdout + result.stderr)
+
+    def test_unclosed_quoted_scalar_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            skill = self.write_skill(
+                Path(temporary_directory),
+                "unclosed-quote",
+                'name: unclosed-quote\ndescription: "unfinished',
+            )
+            result = run_portable(skill)
+
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("quote", result.stdout + result.stderr)
+
+    def test_description_rejects_empty_too_long_and_angle_brackets(self) -> None:
+        invalid_values = ('""', "x" * 1025, "Use when <unsafe> markup appears")
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            for index, invalid_value in enumerate(invalid_values):
+                skill = self.write_skill(
+                    root,
+                    f"description-{index}",
+                    f"name: description-{index}\ndescription: {invalid_value}",
+                )
+                result = run_portable(skill)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("Description", result.stdout + result.stderr)
 
 
 class PrivacyScanTests(unittest.TestCase):
@@ -81,6 +141,12 @@ class PrivacyScanTests(unittest.TestCase):
         path = self.repo / relative_path
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(content, encoding="utf-8")
+        subprocess.run(["git", "-C", str(self.repo), "add", relative_path], check=True)
+
+    def track_bytes(self, relative_path: str, content: bytes) -> None:
+        path = self.repo / relative_path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content)
         subprocess.run(["git", "-C", str(self.repo), "add", relative_path], check=True)
 
     def test_clean_tracked_files_pass(self) -> None:
@@ -149,6 +215,42 @@ class PrivacyScanTests(unittest.TestCase):
 
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("notes.txt:1", result.stdout + result.stderr)
+
+    def test_home_like_url_is_not_a_private_path(self) -> None:
+        self.track("links.txt", "https://example.test/home/docs\n")
+
+        result = self.run_scan()
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_unicode_git_filename_is_scanned_without_quoting(self) -> None:
+        assignment = "pass" + "word=p@ss-special!"
+        self.track("资料.txt", assignment)
+
+        result = self.run_scan()
+
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("资料.txt:1", result.stdout + result.stderr)
+
+    def test_credentials_are_detected_across_supported_encodings(self) -> None:
+        assignments = "pass" + "word=p@ss word!?\nsec" + "ret=$value:part\napi_key=abcd:efgh\n"
+        encoded_files = {
+            "utf8-bom.txt": b"\xef\xbb\xbf" + assignments.encode("utf-8"),
+            "utf16-le-bom.txt": b"\xff\xfe" + assignments.encode("utf-16-le"),
+            "utf16-be-bom.txt": b"\xfe\xff" + assignments.encode("utf-16-be"),
+            "utf16-le-no-bom.txt": assignments.encode("utf-16-le"),
+        }
+        for name, content in encoded_files.items():
+            self.track_bytes(name, content)
+
+        result = self.run_scan()
+
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        output = result.stdout + result.stderr
+        for name in encoded_files:
+            self.assertIn(f"{name}:1", output)
+            self.assertIn(f"{name}:2", output)
+            self.assertIn(f"{name}:3", output)
 
     def test_secret_assignment_and_private_artifact_names_fail(self) -> None:
         secret_assignment = "api" + "_key = sk-example-secret-value"

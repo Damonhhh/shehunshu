@@ -24,7 +24,10 @@ class InstallerTests(unittest.TestCase):
     def tearDown(self) -> None:
         self.temporary.cleanup()
 
-    def run_installer(self, *, force: bool = False) -> subprocess.CompletedProcess[str]:
+    def run_installer(
+        self, *, force: bool = False, profile_path: Path | None = None
+    ) -> subprocess.CompletedProcess[str]:
+        selected_profile_path = profile_path or self.profile_path
         command = [
             POWERSHELL,
             "-NoProfile",
@@ -37,7 +40,7 @@ class InstallerTests(unittest.TestCase):
             "-InstallRoot",
             str(self.install_root),
             "-ProfilePath",
-            str(self.profile_path),
+            str(selected_profile_path),
             "-TempRoot",
             str(self.temp_root),
             "-Ffmpeg",
@@ -188,6 +191,18 @@ class InstallerTests(unittest.TestCase):
         self.assertEqual(self.profile_path.read_bytes(), old_profile)
         self.assertEqual(list(self.install_root.parent.glob("shehunshu.backup.*")), [])
         self.assert_no_transaction_residue()
+
+    def test_profile_inside_install_root_fails_without_filesystem_changes_and_retry_succeeds(self) -> None:
+        before = sorted(path.relative_to(self.root) for path in self.root.rglob("*"))
+        overlapping_profile = self.install_root / "profile.json"
+
+        result = self.run_installer(profile_path=overlapping_profile)
+
+        after = sorted(path.relative_to(self.root) for path in self.root.rglob("*"))
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertEqual(after, before)
+        retry = self.run_installer()
+        self.assertEqual(retry.returncode, 0, retry.stdout + retry.stderr)
 
 
 if __name__ == "__main__":

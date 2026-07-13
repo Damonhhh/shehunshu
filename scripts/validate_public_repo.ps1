@@ -8,6 +8,7 @@ $ErrorActionPreference = "Stop"
 $root = [System.IO.Path]::GetFullPath($RepoRoot)
 $portableValidator = Join-Path $root "scripts\validate_skill.py"
 $privacyScan = Join-Path $root "scripts\privacy_scan.ps1"
+$generatedValidator = Join-Path $root "skill\shehunshu\scripts\validate_generated_skills.ps1"
 $rootSkill = Join-Path $root "skill\shehunshu"
 $validFixture = Join-Path $root "tests\fixtures\generated-skills\valid-skill"
 $invalidFixture = Join-Path $root "tests\fixtures\generated-skills\invalid-skill"
@@ -27,11 +28,14 @@ try {
     }
 
     Invoke-CheckedPython -Arguments @($portableValidator, $rootSkill)
-    Invoke-CheckedPython -Arguments @($portableValidator, $validFixture)
+    & powershell -NoProfile -ExecutionPolicy Bypass -File $generatedValidator -Root $validFixture -ValidatorPath $portableValidator
+    if ($LASTEXITCODE -ne 0) {
+        throw "Valid generated-skill fixture failed portable validation."
+    }
 
     $previousErrorActionPreference = $ErrorActionPreference
     $ErrorActionPreference = "Continue"
-    $invalidOutput = & python -X utf8 $portableValidator $invalidFixture 2>&1
+    $invalidOutput = & powershell -NoProfile -ExecutionPolicy Bypass -File $generatedValidator -Root $invalidFixture -ValidatorPath $portableValidator 2>&1
     $invalidExitCode = $LASTEXITCODE
     $ErrorActionPreference = $previousErrorActionPreference
     if ($invalidExitCode -ne 1 -or (($invalidOutput -join "`n") -notmatch "Unexpected key\(s\)")) {

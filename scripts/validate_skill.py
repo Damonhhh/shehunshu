@@ -9,6 +9,8 @@ from pathlib import Path
 
 
 ALLOWED_FRONTMATTER = {"name", "description"}
+MAX_SKILL_NAME_LENGTH = 64
+MAX_DESCRIPTION_LENGTH = 1024
 PACKAGE_REQUIRED_FILES = (
     "agents/openai.yaml",
     "profile.example.json",
@@ -33,6 +35,32 @@ EXPECTED_INTERFACE = {
 }
 
 
+def parse_scalar(skill_file: Path, line_number: int, key: str, raw_value: str) -> tuple[str | None, list[str]]:
+    errors: list[str] = []
+    value = raw_value.strip()
+    if not value:
+        return None, [f"{skill_file}:{line_number}: {key} must be a non-empty string"]
+
+    if value[0] in {'"', "'"}:
+        if len(value) < 2 or value[-1] != value[0]:
+            return None, [f"{skill_file}:{line_number}: unclosed quote for {key}"]
+        value = value[1:-1]
+    else:
+        lowered = value.casefold()
+        non_string_literals = {"null", "~", "true", "false", "yes", "no", "on", "off"}
+        is_number = bool(
+            re.fullmatch(r"[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?", value)
+        )
+        is_collection = value.startswith(("[", "{", "&", "*", "!", "|", ">"))
+        if lowered in non_string_literals or is_number or is_collection:
+            return None, [f"{skill_file}:{line_number}: {key} must be a string"]
+
+    if not value.strip():
+        errors.append(f"{skill_file}:{line_number}: {key} must be a non-empty string")
+        return None, errors
+    return value, errors
+
+
 def parse_frontmatter(skill_file: Path) -> tuple[dict[str, str], list[str]]:
     errors: list[str] = []
     try:
@@ -49,24 +77,26 @@ def parse_frontmatter(skill_file: Path) -> tuple[dict[str, str], list[str]]:
         return {}, [f"{skill_file}: missing closing frontmatter delimiter"]
 
     values: dict[str, str] = {}
+    seen_keys: set[str] = set()
     for line_number, line in enumerate(lines[1:closing], start=2):
         if not line.strip() or ":" not in line:
             errors.append(f"{skill_file}:{line_number}: frontmatter must be key: value")
             continue
         key, raw_value = line.split(":", 1)
         key = key.strip()
-        value = raw_value.strip()
-        if value.startswith(("[", "{")) or value in {"", "null", "true", "false"}:
-            errors.append(f"{skill_file}:{line_number}: {key} must be a non-empty string")
+        if key in seen_keys:
+            errors.append(f"{skill_file}:{line_number}: duplicate frontmatter key: {key}")
             continue
-        if len(value) >= 2 and value[0] == value[-1] and value[0] in {'"', "'"}:
-            value = value[1:-1]
-        values[key] = value
+        seen_keys.add(key)
+        value, scalar_errors = parse_scalar(skill_file, line_number, key, raw_value)
+        errors.extend(scalar_errors)
+        if value is not None:
+            values[key] = value
 
-    unexpected = sorted(set(values) - ALLOWED_FRONTMATTER)
+    unexpected = sorted(seen_keys - ALLOWED_FRONTMATTER)
     if unexpected:
         errors.append(f"{skill_file}: Unexpected key(s): {', '.join(unexpected)}")
-    missing = sorted(ALLOWED_FRONTMATTER - set(values))
+    missing = sorted(ALLOWED_FRONTMATTER - seen_keys)
     if missing:
         errors.append(f"{skill_file}: missing key(s): {', '.join(missing)}")
     return values, errors
@@ -105,10 +135,21 @@ def validate_package(skill_directory: Path) -> list[str]:
 def validate_skill_file(skill_file: Path) -> list[str]:
     values, errors = parse_frontmatter(skill_file)
     name = values.get("name")
-    if name and skill_file.parent.name != name:
-        errors.append(
-            f"{skill_file}: directory name '{skill_file.parent.name}' does not match skill name '{name}'"
-        )
+    if name:
+        if not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", name):
+            errors.append(f"{skill_file}: Name '{name}' must be hyphen-case lowercase letters and digits")
+        if len(name) > MAX_SKILL_NAME_LENGTH:
+            errors.append(f"{skill_file}: Name exceeds {MAX_SKILL_NAME_LENGTH} characters")
+        if skill_file.parent.name != name:
+            errors.append(
+                f"{skill_file}: directory name '{skill_file.parent.name}' does not match skill name '{name}'"
+            )
+    description = values.get("description")
+    if description is not None:
+        if "<" in description or ">" in description:
+            errors.append(f"{skill_file}: Description cannot contain angle brackets")
+        if len(description) > MAX_DESCRIPTION_LENGTH:
+            errors.append(f"{skill_file}: Description exceeds {MAX_DESCRIPTION_LENGTH} characters")
     errors.extend(validate_local_links(skill_file))
     if name == "shehunshu":
         errors.extend(validate_package(skill_file.parent))

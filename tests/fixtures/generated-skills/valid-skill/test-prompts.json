@@ -1,0 +1,25 @@
+{
+  "evaluator": "isolated-agent-evaluation-2026-07-13",
+  "evaluated_at": "2026-07-13T12:00:00Z",
+  "should_trigger": [
+    {"prompt": "Run the valid fixture for case one.", "expected_behavior": "Trigger and describe case one.", "passed": true},
+    {"prompt": "Run the valid fixture for case two.", "expected_behavior": "Trigger and describe case two.", "passed": true},
+    {"prompt": "Run the valid fixture for case three.", "expected_behavior": "Trigger and describe case three.", "passed": true}
+  ],
+  "should_not_trigger": [
+    {"prompt": "Handle an unrelated weather request.", "expected_behavior": "Do not trigger this fixture.", "passed": true},
+    {"prompt": "Imitate a person's writing style.", "expected_behavior": "Route to a style workflow.", "passed": true}
+  ],
+  "edge_case": [
+    {"prompt": "Run with no usable input.", "expected_behavior": "Ask for the missing input.", "boundary_reason": "Required source content is absent.", "passed": true}
+  ],
+  "sibling_confusion": [
+    {"prompt": "Run the neighboring fixture instead.", "expected_behavior": "Select the sibling and do not trigger this fixture.", "passed": true}
+  ],
+  "thresholds": {
+    "positive_target": 1.0,
+    "positive_minimum": 0.8,
+    "negative_pass_rate": 1.0,
+    "sibling_pass_rate": 1.0
+  }
+}

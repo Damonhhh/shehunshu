@@ -1,0 +1,25 @@
+{
+  "evaluator": "isolated-agent-evaluation-2026-07-13",
+  "evaluated_at": "2026-07-13T12:00:00Z",
+  "should_trigger": [
+    {"prompt": "Positive one.", "expected_behavior": "Trigger.", "passed": true},
+    {"prompt": "Positive two.", "expected_behavior": "Trigger.", "passed": true},
+    {"prompt": "Positive three.", "expected_behavior": "Trigger.", "passed": true}
+  ],
+  "should_not_trigger": [
+    {"prompt": "Negative one.", "expected_behavior": "Do not trigger.", "passed": false},
+    {"prompt": "Negative two.", "expected_behavior": "Do not trigger.", "passed": true}
+  ],
+  "edge_case": [
+    {"prompt": "Edge.", "expected_behavior": "Stop safely.", "boundary_reason": "Input is outside the boundary.", "passed": true}
+  ],
+  "sibling_confusion": [
+    {"prompt": "Sibling.", "expected_behavior": "Choose sibling.", "passed": true}
+  ],
+  "thresholds": {
+    "positive_target": 1.0,
+    "positive_minimum": 0.8,
+    "negative_pass_rate": 1.0,
+    "sibling_pass_rate": 1.0
+  }
+}

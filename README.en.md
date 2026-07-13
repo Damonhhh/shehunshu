@@ -77,6 +77,8 @@ Do not publish source videos, private subtitles, screenshots, real profiles, cre
 
 This gate requires neither CUDA nor Common Brain. It runs unit tests, skill validation, generated-skill fixture checks, and the privacy scan.
 
+The generated-skill trigger gate consumes an offline evaluation record. Run every positive, negative, edge, and sibling-confusion prompt with an isolated agent, then record the evaluator, timestamp, and outcome. The validator checks that record and its thresholds; it does not run or fabricate the model evaluation.
+
 ## Contributing
 
 Add a failing test before implementing a behavioral change. Public examples must be original or clearly licensed. A pull request should pass `validate_public_repo.ps1` and explain whether new routes, evidence fields, or state transitions change existing outputs.

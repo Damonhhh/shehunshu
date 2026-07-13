@@ -77,6 +77,8 @@ Common Brain 是可选项。没有 Obsidian、writer 或 validator，摄魂术�
 
 这个命令不需要 CUDA 或 Common Brain，会执行单元测试、技能校验、生成技能夹具校验和隐私扫描。
 
+生成技能的 trigger gate 使用离线评估记录。先让隔离 Agent 实际运行 positive、negative、edge 和 sibling-confusion 提示，再填写 evaluator、时间与每项结果。校验脚本检查记录和阈值，不会替你运行或伪造模型评估。
+
 ## 贡献
 
 提交改动前请先加失败测试，再实现行为。公开示例只能使用原创或许可明确的材料。PR 需要通过 `validate_public_repo.ps1`，并说明新增 route、证据字段或状态变化是否会影响现有产物。

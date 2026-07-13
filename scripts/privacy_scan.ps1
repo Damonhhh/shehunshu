@@ -14,6 +14,12 @@ $unixHomePrefixes = @(
     ($slash + "home" + $slash),
     ($slash + "Users" + $slash)
 )
+$quoteCharacters = [string][char]34 + [string][char]39
+$unixHomePatterns = @(
+    $unixHomePrefixes | ForEach-Object {
+        "(?i)(?:^|\s|[" + [regex]::Escape($quoteCharacters) + "])" + [regex]::Escape($_) + "[^/\s]+"
+    }
+)
 $secretWords = @(
     ("api" + "[_-]?" + "key"),
     ("access" + "[_-]?" + "token"),
@@ -23,7 +29,7 @@ $secretWords = @(
     ("pass" + "word"),
     ("sec" + "ret")
 ) -join "|"
-$secretPattern = "(?i)(" + $secretWords + ")\s*[:=]\s*[`"']?[A-Za-z0-9_./+\-=]{8,}"
+$secretPattern = "(?i)(?:^|\s|[" + [regex]::Escape($quoteCharacters) + "])(?:" + $secretWords + ")\s*[:=]\s*\S.*$"
 $privateArtifactExtensions = @(
     ".srt", ".vtt", ".ass", ".ssa",
     ".png", ".jpg", ".jpeg", ".webp",
@@ -40,8 +46,20 @@ catch {
 }
 
 if ($insideGit) {
+    $previousOutputEncoding = $OutputEncoding
+    $previousConsoleOutputEncoding = [Console]::OutputEncoding
+    try {
+        $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+        $OutputEncoding = $utf8NoBom
+        [Console]::OutputEncoding = $utf8NoBom
+        $trackedFiles = @(& git -c core.quotepath=false -C $root ls-files)
+    }
+    finally {
+        $OutputEncoding = $previousOutputEncoding
+        [Console]::OutputEncoding = $previousConsoleOutputEncoding
+    }
     $files = @(
-        & git -C $root ls-files | ForEach-Object {
+        $trackedFiles | ForEach-Object {
             [PSCustomObject]@{
                 FullName = Join-Path $root $_
                 DisplayName = $_
@@ -69,6 +87,38 @@ else {
     )
 }
 
+function Read-PublicScanText {
+    param([string]$Path)
+
+    $bytes = [System.IO.File]::ReadAllBytes($Path)
+    if ($bytes.Length -ge 3 -and $bytes[0] -eq 0xEF -and $bytes[1] -eq 0xBB -and $bytes[2] -eq 0xBF) {
+        return [System.Text.Encoding]::UTF8.GetString($bytes, 3, $bytes.Length - 3)
+    }
+    if ($bytes.Length -ge 2 -and $bytes[0] -eq 0xFF -and $bytes[1] -eq 0xFE) {
+        return [System.Text.Encoding]::Unicode.GetString($bytes, 2, $bytes.Length - 2)
+    }
+    if ($bytes.Length -ge 2 -and $bytes[0] -eq 0xFE -and $bytes[1] -eq 0xFF) {
+        return [System.Text.Encoding]::BigEndianUnicode.GetString($bytes, 2, $bytes.Length - 2)
+    }
+
+    $sampleLength = [Math]::Min($bytes.Length, 1024)
+    $evenNulls = 0
+    $oddNulls = 0
+    for ($index = 0; $index -lt $sampleLength; $index++) {
+        if ($bytes[$index] -eq 0) {
+            if (($index % 2) -eq 0) { $evenNulls++ } else { $oddNulls++ }
+        }
+    }
+    $minimumNulls = [Math]::Max(2, [Math]::Floor($sampleLength / 8))
+    if ($oddNulls -ge $minimumNulls -and $oddNulls -gt ($evenNulls * 2)) {
+        return [System.Text.Encoding]::Unicode.GetString($bytes)
+    }
+    if ($evenNulls -ge $minimumNulls -and $evenNulls -gt ($oddNulls * 2)) {
+        return [System.Text.Encoding]::BigEndianUnicode.GetString($bytes)
+    }
+    return [System.Text.UTF8Encoding]::new($false, $true).GetString($bytes)
+}
+
 $violations = [System.Collections.Generic.List[string]]::new()
 foreach ($file in $files) {
     $fullPath = $file.FullName
@@ -85,7 +135,8 @@ foreach ($file in $files) {
     }
 
     try {
-        $lines = [System.IO.File]::ReadAllLines($fullPath, [System.Text.UTF8Encoding]::new($false))
+        $text = Read-PublicScanText -Path $fullPath
+        $lines = @($text -split "`r`n|`n|`r")
     }
     catch {
         continue
@@ -95,8 +146,8 @@ foreach ($file in $files) {
         if ($line -match $windowsAbsolutePattern -or $line -match $uncAbsolutePattern) {
             $violations.Add("${displayName}:$($index + 1): private absolute path")
         }
-        foreach ($unixHomePrefix in $unixHomePrefixes) {
-            if ($line.IndexOf($unixHomePrefix, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) {
+        foreach ($unixHomePattern in $unixHomePatterns) {
+            if ($line -match $unixHomePattern) {
                 $violations.Add("${displayName}:$($index + 1): private user home path")
             }
         }

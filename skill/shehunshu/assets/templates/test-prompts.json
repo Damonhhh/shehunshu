@@ -1,38 +1,48 @@
 {
+  "evaluator": "{{isolated agent evaluator id}}",
+  "evaluated_at": "{{ISO-8601 timestamp}}",
   "should_trigger": [
     {
       "prompt": "{{positive prompt 1}}",
-      "expected_behavior": "{{why the skill should run and what it should do}}"
+      "expected_behavior": "{{why the skill should run and what it should do}}",
+      "passed": false
     },
     {
       "prompt": "{{positive prompt 2}}",
-      "expected_behavior": "{{why the skill should run and what it should do}}"
+      "expected_behavior": "{{why the skill should run and what it should do}}",
+      "passed": false
     },
     {
       "prompt": "{{positive prompt 3}}",
-      "expected_behavior": "{{why the skill should run and what it should do}}"
+      "expected_behavior": "{{why the skill should run and what it should do}}",
+      "passed": false
     }
   ],
   "should_not_trigger": [
     {
       "prompt": "{{negative prompt 1}}",
-      "expected_behavior": "{{which skill or ordinary response should handle it}}"
+      "expected_behavior": "{{which skill or ordinary response should handle it}}",
+      "passed": false
     },
     {
       "prompt": "{{negative prompt 2}}",
-      "expected_behavior": "{{which skill or ordinary response should handle it}}"
+      "expected_behavior": "{{which skill or ordinary response should handle it}}",
+      "passed": false
     }
   ],
   "edge_case": [
     {
       "prompt": "{{edge prompt}}",
-      "expected_behavior": "{{clarify, refuse, or downgrade safely}}"
+      "expected_behavior": "{{clarify, refuse, or downgrade safely}}",
+      "boundary_reason": "{{why this input sits on or outside the boundary}}",
+      "passed": false
     }
   ],
   "sibling_confusion": [
     {
       "prompt": "{{sibling prompt}}",
-      "expected_behavior": "{{name the sibling route and do not trigger this skill}}"
+      "expected_behavior": "{{name the sibling route and do not trigger this skill}}",
+      "passed": false
     }
   ],
   "thresholds": {

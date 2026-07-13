@@ -21,6 +21,28 @@ $target = [System.IO.Path]::GetFullPath($InstallRoot)
 $targetParent = Split-Path -Parent $target
 $profileTarget = [System.IO.Path]::GetFullPath($ProfilePath)
 $profileParent = Split-Path -Parent $profileTarget
+$pathComparison = [System.StringComparison]::OrdinalIgnoreCase
+$directorySeparators = @([System.IO.Path]::DirectorySeparatorChar, [System.IO.Path]::AltDirectorySeparatorChar)
+$normalizedTarget = $target.TrimEnd($directorySeparators)
+$targetPrefix = $normalizedTarget + [System.IO.Path]::DirectorySeparatorChar
+$profileFileName = [System.IO.Path]::GetFileName($profileTarget)
+$reservedTransactionPrefixes = @(
+    ".shehunshu.staging.", ".shehunshu.rollback.", "shehunshu.backup.",
+    ".profile.staging.", ".profile.rollback."
+)
+
+$profileOverlapsInstall = $profileTarget.Equals($normalizedTarget, $pathComparison) -or $profileTarget.StartsWith($targetPrefix, $pathComparison)
+$profileUsesReservedPath = $false
+foreach ($reservedTransactionPrefix in $reservedTransactionPrefixes) {
+    if ($profileFileName.StartsWith($reservedTransactionPrefix, $pathComparison)) {
+        $profileUsesReservedPath = $true
+        break
+    }
+}
+if ($profileOverlapsInstall -or $profileUsesReservedPath) {
+    Write-Error "ProfilePath overlaps the skill destination or a reserved transaction path."
+    exit 1
+}
 
 if (-not (Test-Path -LiteralPath $source -PathType Container)) {
     Write-Error "Skill source not found."
