@@ -6,10 +6,24 @@ import json
 import os
 import shutil
 import subprocess
-import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+
+
+EVIDENCE_ARTIFACT_NAMES = (
+    "RUN_MANIFEST.json",
+    "asr_raw.jsonl",
+    "asr_raw.srt",
+    "SOURCE_TRANSCRIPT_RAW.md",
+    "SOURCE_TRANSCRIPT.md",
+    "ASR_QA.md",
+    "TERM_CORRECTIONS.md",
+)
+
+
+def _staging_path(output: Path) -> Path:
+    return output.parent / f".{output.name}.shehunshu-staging.tmp"
 
 
 def sha256_file(path: Path) -> str:
@@ -186,13 +200,8 @@ def write_artifacts(
         "ASR_QA.md": _render_qa(qa),
         "TERM_CORRECTIONS.md": template,
     }
-    staging = Path(
-        tempfile.mkdtemp(
-            dir=output.parent,
-            prefix=f".{output.name}.",
-            suffix=".tmp",
-        )
-    )
+    staging = _staging_path(output)
+    staging.mkdir()
     try:
         for name, content in contents.items():
             path = staging / name
@@ -332,11 +341,14 @@ def ensure_output_is_private(output: Path) -> None:
         relative_output = resolved_output.relative_to(worktree_root)
     except ValueError:
         return
-    ignored_candidates = [
-        str(relative_output),
-        str(relative_output / ".shehunshu-evidence"),
+    staging = _staging_path(resolved_output)
+    protected_paths = [
+        *(resolved_output / name for name in EVIDENCE_ARTIFACT_NAMES),
+        staging,
+        *(staging / name for name in EVIDENCE_ARTIFACT_NAMES),
     ]
-    for candidate in ignored_candidates:
+    for protected_path in protected_paths:
+        candidate = str(protected_path.relative_to(worktree_root))
         try:
             ignored = subprocess.run(
                 [
@@ -353,11 +365,11 @@ def ensure_output_is_private(output: Path) -> None:
             )
         except FileNotFoundError:
             return
-        if ignored.returncode == 0:
-            return
-    raise RuntimeError(
-        f"output path is inside a Git worktree and is not ignored: {resolved_output}"
-    )
+        if ignored.returncode != 0:
+            raise RuntimeError(
+                "output path is inside a Git worktree and is not ignored: "
+                f"{protected_path}"
+            )
 
 
 def main(argv: list[str] | None = None) -> int:

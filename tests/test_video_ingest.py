@@ -123,7 +123,7 @@ class VideoIngestPureFunctionTests(unittest.TestCase):
         )
 
     @unittest.skipUnless(shutil.which("git"), "git is unavailable")
-    def test_git_output_privacy_requires_an_ignored_target_inside_a_worktree(self) -> None:
+    def test_git_output_privacy_checks_real_artifacts_not_a_placeholder(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             repository = Path(temp_dir)
             subprocess.run(
@@ -138,8 +138,15 @@ class VideoIngestPureFunctionTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "not ignored"):
                 ensure_output_is_private(output)
 
-            (repository / ".gitignore").write_text("evidence/\n", encoding="utf-8")
-            ensure_output_is_private(output)
+            (repository / ".gitignore").write_text(
+                ".shehunshu-evidence\n",
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(RuntimeError, "not ignored"):
+                ensure_output_is_private(output)
+
+            (repository / ".gitignore").write_text("runs/\n", encoding="utf-8")
+            ensure_output_is_private(repository / "runs" / "run-1")
 
     def test_write_artifacts_creates_the_seven_file_evidence_set(self) -> None:
         segments = [
