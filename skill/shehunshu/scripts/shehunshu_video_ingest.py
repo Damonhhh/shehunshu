@@ -252,10 +252,8 @@ def transcribe(
             "fallback_reason": fallback_reason,
             "detected_language": info.language,
             "language_probability": info.language_probability,
-            "versions": {
-                "ctranslate2": ctranslate2.__version__,
-                "faster_whisper": faster_whisper.__version__,
-            },
+            "ctranslate2_version": ctranslate2.__version__,
+            "faster_whisper_version": faster_whisper.__version__,
         }
         return serialized_segments, metadata
     finally:

@@ -121,7 +121,8 @@ class VideoIngestPureFunctionTests(unittest.TestCase):
             "fallback_reason": None,
             "detected_language": "zh",
             "language_probability": 0.99,
-            "versions": {"ctranslate2": "4.test", "faster_whisper": "1.test"},
+            "ctranslate2_version": "4.test",
+            "faster_whisper_version": "1.test",
         }
 
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -158,7 +159,8 @@ class VideoIngestPureFunctionTests(unittest.TestCase):
                     "fallback_reason",
                     "detected_language",
                     "language_probability",
-                    "versions",
+                    "ctranslate2_version",
+                    "faster_whisper_version",
                 },
             )
             self.assertEqual(manifest["source"], str(source.resolve()))
@@ -166,7 +168,9 @@ class VideoIngestPureFunctionTests(unittest.TestCase):
                 manifest["source_sha256"], hashlib.sha256(b"source evidence").hexdigest()
             )
             self.assertEqual(manifest["duration_seconds"], 3.25)
-            self.assertEqual(manifest["versions"], metadata["versions"])
+            self.assertEqual(manifest["ctranslate2_version"], "4.test")
+            self.assertEqual(manifest["faster_whisper_version"], "1.test")
+            self.assertNotIn("versions", manifest)
             self.assertIn("你好，世界", (output / "asr_raw.jsonl").read_text(encoding="utf-8"))
             self.assertNotIn("\\u4f60", (output / "asr_raw.jsonl").read_text(encoding="utf-8"))
             corrected = (output / "SOURCE_TRANSCRIPT.md").read_text(encoding="utf-8")
@@ -287,10 +291,9 @@ class VideoIngestPureFunctionTests(unittest.TestCase):
         self.assertEqual(metadata["fallback_reason"], "RuntimeError: CUDA initialization failed")
         self.assertEqual(metadata["detected_language"], "zh")
         self.assertEqual(metadata["language_probability"], 0.98)
-        self.assertEqual(
-            metadata["versions"],
-            {"ctranslate2": "4.fake", "faster_whisper": "1.fake"},
-        )
+        self.assertEqual(metadata["ctranslate2_version"], "4.fake")
+        self.assertEqual(metadata["faster_whisper_version"], "1.fake")
+        self.assertNotIn("versions", metadata)
 
 
 if __name__ == "__main__":
